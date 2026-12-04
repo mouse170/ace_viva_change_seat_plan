@@ -612,7 +612,7 @@ export const STATION_ROTATION_SCHEDULES: MatchStationSchedule[] = [
 ];
 
 /**
- * 根據每區 1–23 號座位編號，計算正前方對應之女孩站位索引（0: 左位、1: 中位、2: 右位）與視角描述
+ * 根據每區 1–24 號座位編號，計算正前方對應之女孩站位索引（0: 左位、1: 中位、2: 右位）與視角描述
  */
 export function getSeatPositionMapping(seatNumber: number): {
   slotIndex: 0 | 1 | 2;
@@ -635,33 +635,33 @@ export function getSeatPositionMapping(seatNumber: number): {
       adjacentSlotIndex: seatNumber >= 7 ? 1 : undefined,
     };
   }
-  if (seatNumber <= 15) {
+  if (seatNumber <= 16) {
     return {
       slotIndex: 1,
       slotName: '中位（站位 2）',
-      seatRangeLabel: '9–15 號席位區段',
+      seatRangeLabel: '9–16 號席位區段',
       viewAngleNote:
-        seatNumber === 12
-          ? '第 12 號為本區 23 席之「絕對正中心 C 位」，正對「中位（站位 2）」女孩且左右視野完全對稱'
+        seatNumber === 12 || seatNumber === 13
+          ? `第 ${seatNumber} 號為本區 24 席之「核心正中心 C 位」，正對「中位（站位 2）」女孩且左右視野對稱`
           : seatNumber === 9
             ? '第 9 號正對「中位（站位 2）」女孩，同時緊鄰「左位（站位 1）」女孩'
-            : seatNumber === 15
-              ? '第 15 號正對「中位（站位 2）」女孩，同時緊鄰「右位（站位 3）」女孩'
+            : seatNumber === 16
+              ? '第 16 號正對「中位（站位 2）」女孩，同時緊鄰「右位（站位 3）」女孩'
               : `第 ${seatNumber} 號正對本區核心「中位（站位 2）」應援女孩`,
-      adjacentSlotIndex: seatNumber === 9 ? 0 : seatNumber === 15 ? 2 : undefined,
+      adjacentSlotIndex: seatNumber === 9 ? 0 : seatNumber === 16 ? 2 : undefined,
     };
   }
   return {
     slotIndex: 2,
     slotName: '右位（站位 3）',
-    seatRangeLabel: '16–23 號席位區段',
+    seatRangeLabel: '17–24 號席位區段',
     viewAngleNote:
-      seatNumber <= 17
+      seatNumber <= 18
         ? `第 ${seatNumber} 號位於中位與右位交界處，正對「右位」女孩，同時享有極佳的「中位」女孩近距離斜角視野`
-        : seatNumber >= 19 && seatNumber <= 20
+        : seatNumber >= 20 && seatNumber <= 21
           ? `第 ${seatNumber} 號為本區「右位（站位 3）」黃金正中央直線對焦席`
           : `第 ${seatNumber} 號正對本區「右位（站位 3）」應援女孩`,
-    adjacentSlotIndex: seatNumber <= 17 ? 1 : undefined,
+    adjacentSlotIndex: seatNumber <= 18 ? 1 : undefined,
   };
 }
 
@@ -720,9 +720,44 @@ const SLOT_META: Record<
   { label: string; range: [number, number]; core: string }
 > = {
   0: { label: '觀眾右側（IG 左位 1–8 號）', range: [1, 8], core: '4–5 號' },
-  1: { label: '觀眾中央（IG 中位 9–15 號）', range: [9, 15], core: '12 號' },
-  2: { label: '觀眾左側（IG 右位 16–23 號）', range: [16, 23], core: '19–20 號' },
+  1: { label: '觀眾中央（IG 中位 9–16 號）', range: [9, 16], core: '12–13 號' },
+  2: { label: '觀眾左側（IG 右位 17–24 號）', range: [17, 24], core: '20–21 號' },
 };
+
+const SLOT_META_4: Record<
+  0 | 1 | 2 | 3,
+  { label: string; range: [number, number]; core: string }
+> = {
+  0: { label: '觀眾右側（4 人左位 1–6 號）', range: [1, 6], core: '3–4 號' },
+  1: { label: '觀眾中右（4 人中左 7–12 號）', range: [7, 12], core: '9–10 號' },
+  2: { label: '觀眾中左（4 人中右 13–18 號）', range: [13, 18], core: '15–16 號' },
+  3: { label: '觀眾左側（4 人右位 19–24 號）', range: [19, 24], core: '21–22 號' },
+};
+
+export function getZoneSlotIndexForSeat(
+  seatNumber: number,
+  totalSlots: number
+): number {
+  if (totalSlots === 4) {
+    if (seatNumber <= 6) return 0;
+    if (seatNumber <= 12) return 1;
+    if (seatNumber <= 18) return 2;
+    return 3;
+  }
+  return getSeatPositionMapping(seatNumber).slotIndex;
+}
+
+export function getSlotMeta(
+  slotIndex: number,
+  totalSlots: number = 3
+): { label: string; range: [number, number]; core: string } {
+  if (totalSlots === 4) {
+    const idx = Math.max(0, Math.min(3, slotIndex)) as 0 | 1 | 2 | 3;
+    return SLOT_META_4[idx];
+  }
+  const idx = Math.max(0, Math.min(2, slotIndex)) as 0 | 1 | 2;
+  return SLOT_META[idx];
+}
 
 function computeSweetSpot(
   initSlot: 0 | 1 | 2,
@@ -911,11 +946,11 @@ export function getGirlSeatRecommendations(
   return results;
 }
 
-export const PROXIMITY_SEAT_THRESHOLD = 12;
+export const PROXIMITY_SEAT_THRESHOLD = 8;
 
 export interface PhaseDistanceDetail {
   girlZone: AceZoneId;
-  girlSlotIndex: 0 | 1 | 2;
+  girlSlotIndex: number;
   girlSlotLabel: string;
   girlSeatRange: [number, number];
   girlCoreSeat: number;
@@ -948,62 +983,93 @@ export interface SetGirlDistanceComparison {
 
 const ZONE_INDEX: Record<AceZoneId, number> = { A: 0, B: 1, C: 2 };
 
-const SLOT_CORE_SEAT: Record<0 | 1 | 2, { center: number; minCore: number; maxCore: number; label: string }> = {
+export const SEATS_PER_ZONE = 24;
+export const ZONE_STAIR_GAP_SEATS = 1.2;
+export const ZONE_PHYSICAL_STRIDE = SEATS_PER_ZONE + ZONE_STAIR_GAP_SEATS; // 25.2
+export const MAX_PHYSICAL_SEAT_COORD =
+  2 * ZONE_PHYSICAL_STRIDE + SEATS_PER_ZONE; // 74.4
+
+export function toPhysicalSeatCoord(zone: AceZoneId, seat: number): number {
+  const clampedSeat = Math.max(1, Math.min(SEATS_PER_ZONE, seat));
+  return ZONE_INDEX[zone] * ZONE_PHYSICAL_STRIDE + clampedSeat;
+}
+
+export const SLOT_CORE_SEAT: Record<0 | 1 | 2, { center: number; minCore: number; maxCore: number; label: string }> = {
   0: { center: 5, minCore: 4, maxCore: 5, label: '4–5 號' },
-  1: { center: 12, minCore: 11, maxCore: 13, label: '12 號' },
-  2: { center: 19, minCore: 19, maxCore: 20, label: '19–20 號' },
+  1: { center: 12, minCore: 12, maxCore: 13, label: '12–13 號' },
+  2: { center: 20, minCore: 20, maxCore: 21, label: '20–21 號' },
 };
 
-function computePhaseDistance(
+export const SLOT_CORE_SEAT_4: Record<0 | 1 | 2 | 3, { center: number; minCore: number; maxCore: number; label: string }> = {
+  0: { center: 3, minCore: 3, maxCore: 4, label: '3–4 號' },
+  1: { center: 9, minCore: 9, maxCore: 10, label: '9–10 號' },
+  2: { center: 15, minCore: 15, maxCore: 16, label: '15–16 號' },
+  3: { center: 21, minCore: 21, maxCore: 22, label: '21–22 號' },
+};
+
+export function getSlotCoreMeta(slotIndex: number, totalSlots: number = 3) {
+  if (totalSlots === 4) {
+    const idx = Math.max(0, Math.min(3, slotIndex)) as 0 | 1 | 2 | 3;
+    return SLOT_CORE_SEAT_4[idx];
+  }
+  const idx = Math.max(0, Math.min(2, slotIndex)) as 0 | 1 | 2;
+  return SLOT_CORE_SEAT[idx];
+}
+
+export function computePhaseDistance(
   userZone: AceZoneId,
   userSeat: number,
   girlZone: AceZoneId,
-  girlSlotIndex: 0 | 1 | 2
+  girlSlotIndex: number,
+  totalSlots: number = 3
 ): PhaseDistanceDetail {
   const uZ = ZONE_INDEX[userZone];
   const gZ = ZONE_INDEX[girlZone];
   const zoneDiff = Math.abs(gZ - uZ);
   const isSameZone = zoneDiff === 0;
 
-  const slotMeta = SLOT_META[girlSlotIndex];
-  const coreMeta = SLOT_CORE_SEAT[girlSlotIndex];
+  const slotMeta = getSlotMeta(girlSlotIndex, totalSlots);
+  const coreMeta = getSlotCoreMeta(girlSlotIndex, totalSlots);
   const [rangeStart, rangeEnd] = slotMeta.range;
 
-  // 連續座位編號：A 區 1..23、B 區 24..46（A23 接 B1）、C 區 47..69（B23 接 C1）
-  const userGlobalSeat = uZ * 23 + userSeat;
-  const girlGlobalCoreSeat = gZ * 23 + coreMeta.center;
-  const girlGlobalCoreMin = gZ * 23 + coreMeta.minCore;
-  const girlGlobalCoreMax = gZ * 23 + coreMeta.maxCore;
-  const girlGlobalRangeStart = gZ * 23 + rangeStart;
-  const girlGlobalRangeEnd = gZ * 23 + rangeEnd;
+  // 連續物理座位座標：每區 24 席，A↔B 與 B↔C 中間各間隔 1.2 席樓梯（A: 1..24, B: 26.2..49.2, C: 51.4..74.4）
+  const userGlobalSeat = toPhysicalSeatCoord(userZone, userSeat);
+  const girlGlobalCoreSeat = toPhysicalSeatCoord(girlZone, coreMeta.center);
+  const girlGlobalCoreMin = toPhysicalSeatCoord(girlZone, coreMeta.minCore);
+  const girlGlobalCoreMax = toPhysicalSeatCoord(girlZone, coreMeta.maxCore);
+  const girlGlobalRangeStart = toPhysicalSeatCoord(girlZone, rangeStart);
+  const girlGlobalRangeEnd = toPhysicalSeatCoord(girlZone, rangeEnd);
 
-  const globalSeatDistance = Math.abs(girlGlobalCoreSeat - userGlobalSeat);
+  const globalSeatDistance = Math.round(Math.abs(girlGlobalCoreSeat - userGlobalSeat));
 
-  let seatsToDirectRange = 0;
+  let rawSeatsToDirectRange = 0;
   if (userGlobalSeat < girlGlobalRangeStart) {
-    seatsToDirectRange = girlGlobalRangeStart - userGlobalSeat;
+    rawSeatsToDirectRange = girlGlobalRangeStart - userGlobalSeat;
   } else if (userGlobalSeat > girlGlobalRangeEnd) {
-    seatsToDirectRange = userGlobalSeat - girlGlobalRangeEnd;
+    rawSeatsToDirectRange = userGlobalSeat - girlGlobalRangeEnd;
   }
+  const seatsToDirectRange = Math.round(rawSeatsToDirectRange);
 
-  let seatsToCoreCenter = 0;
-  let signedSeatOffset = 0;
+  let rawSeatsToCore = 0;
+  let signedDirection = 0;
   if (userGlobalSeat >= girlGlobalCoreMin && userGlobalSeat <= girlGlobalCoreMax) {
-    seatsToCoreCenter = 0;
-    signedSeatOffset = 0;
+    rawSeatsToCore = 0;
+    signedDirection = 0;
   } else if (userGlobalSeat < girlGlobalCoreMin) {
     // 女孩位於較大號或往 C 區方向：當觀眾坐在座位面向球場時，大號／C 區側為觀眾的「左手邊（左前方）」
-    seatsToCoreCenter = girlGlobalCoreMin - userGlobalSeat;
-    signedSeatOffset = -seatsToCoreCenter; // 負值代表在觀眾視角左前方（左手邊 C 區／大號側）
+    rawSeatsToCore = girlGlobalCoreMin - userGlobalSeat;
+    signedDirection = -1;
   } else {
     // 女孩位於較小號或往 A 區方向：當觀眾坐在座位面向球場時，小號／A 區側為觀眾的「右手邊（右前方）」
-    seatsToCoreCenter = userGlobalSeat - girlGlobalCoreMax;
-    signedSeatOffset = seatsToCoreCenter; // 正值代表在觀眾視角右前方（右手邊 A 區／小號側）
+    rawSeatsToCore = userGlobalSeat - girlGlobalCoreMax;
+    signedDirection = 1;
   }
+  const seatsToCoreCenter = Math.round(rawSeatsToCore);
+  const signedSeatOffset = signedDirection * seatsToCoreCenter;
 
   const isDirectFront = isSameZone && userSeat >= rangeStart && userSeat <= rangeEnd;
   const isExactCore = isSameZone && seatsToCoreCenter === 0;
-  const isWithin12Seats = seatsToCoreCenter <= PROXIMITY_SEAT_THRESHOLD;
+  const isWithin12Seats = rawSeatsToCore <= PROXIMITY_SEAT_THRESHOLD;
   const isConnectedBoundary = !isSameZone && isWithin12Seats;
 
   let boundaryConnectionLabel: string | null = null;
@@ -1221,7 +1287,7 @@ export function getCrossZoneGoldenIntervals(
     };
 
     const leftCandidates: SeatEval[] = [];
-    for (let s = 16; s <= 23; s++) {
+    for (let s = 17; s <= 24; s++) {
       leftCandidates.push(evalSeat(leftZone, s));
     }
 
@@ -1241,7 +1307,7 @@ export function getCrossZoneGoldenIntervals(
     const leftRange: [number, number] =
       goodLeftSeats.length > 0
         ? [Math.min(...goodLeftSeats), Math.max(...goodLeftSeats)]
-        : [17, 23];
+        : [19, 24];
 
     const goodRightSeats = rightCandidates
       .filter((c) => c.coversBothZones || c.score >= bestRight.score * 0.82)
@@ -1249,12 +1315,12 @@ export function getCrossZoneGoldenIntervals(
     const rightRange: [number, number] =
       goodRightSeats.length > 0
         ? [Math.min(...goodRightSeats), Math.max(...goodRightSeats)]
-        : [1, 7];
+        : [1, 6];
 
     const boundaryTag =
       id === 'AB'
-        ? '觀眾視角：左 B1 ◀ ↔ ▶ 右 A23'
-        : '觀眾視角：左 C1 ◀ ↔ ▶ 右 B23';
+        ? '觀眾視角：左 B1 ◀ ↔ ▶ 右 A24'
+        : '觀眾視角：左 C1 ◀ ↔ ▶ 右 B24';
     const junctionTitle =
       id === 'AB'
         ? '觀眾視角：左側 B 區小號 ↔ 右側 A 區大號 跨區黃金區間'

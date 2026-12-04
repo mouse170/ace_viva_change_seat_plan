@@ -71,7 +71,7 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
   };
 
   const handleLoadSampleSeats = () => {
-    const sample = parseSeatsInput('A20, A23, B8, B14, B20, C2, C4');
+    const sample = parseSeatsInput('B13, A20, C4');
     onSeatsChange(sample);
   };
 
@@ -193,32 +193,32 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
           </div>
         </div>
 
-        {/* 當前選定區域之 23 個座位格 */}
+        {/* 當前選定區域之 24 個座位格 */}
         <div className="mt-3.5 rounded-2xl bg-[#F4FAF8] p-3 sm:p-4">
           {/* 頂部區域名稱置中獨立一行，避免手機文字重疊 */}
           <div className="text-center">
             <span className="font-mono-num text-xs font-black text-[#212047] sm:text-sm">
-              {ZONES.find((z) => z.id === activeZoneTab)?.name}（共 23 席）
+              {ZONES.find((z) => z.id === activeZoneTab)?.name}（共 24 席）
             </span>
           </div>
 
           {/* 方位導航尺標 */}
           <div className="mt-1.5 flex items-center justify-between text-[11px] font-bold text-[#212047]/60 sm:text-xs">
-            <span>◀ 觀眾左手邊（23 號大號側）</span>
+            <span>◀ 觀眾左手邊（24 號大號側）</span>
             <span>觀眾右手邊（1 號小號側） ▶</span>
           </div>
 
-          {/* 手機版：依站位三區塊優雅分組排列（避免 6 欄網格斷行破版） */}
+          {/* 手機版：依 24 席對稱三區塊排列（各 8 席） */}
           <div className="mt-3 space-y-3 block sm:hidden">
             {[
               {
-                title: '◀ 觀眾左側席位（16–23 號）',
-                seats: [23, 22, 21, 20, 19, 18, 17, 16],
+                title: '◀ 觀眾左側席位（17–24 號）',
+                seats: [24, 23, 22, 21, 20, 19, 18, 17],
                 cols: 'grid-cols-4',
               },
               {
-                title: '▲ 觀眾正中央席位（9–15 號）',
-                seats: [15, 14, 13, 12, 11, 10, 9],
+                title: '▲ 觀眾正中央席位（9–16 號）',
+                seats: [16, 15, 14, 13, 12, 11, 10, 9],
                 cols: 'grid-cols-4',
               },
               {
@@ -259,9 +259,9 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
             ))}
           </div>
 
-          {/* 平板與桌機版：全景連續 23 席排列 */}
-          <div className="mt-3 hidden sm:grid sm:grid-cols-12 lg:grid-cols-23 gap-1.5">
-            {Array.from({ length: 23 }, (_, i) => 23 - i).map((seatNum) => {
+          {/* 平板與桌機版：24 席兩列對稱排列（24→13 / 12→1，便於快速點擊） */}
+          <div className="mt-3 hidden sm:grid sm:grid-cols-12 gap-1.5">
+            {Array.from({ length: 24 }, (_, i) => 24 - i).map((seatNum) => {
               const key = `${activeZoneTab}-${seatNum}`;
               const isSelected = heldSeatKeys.has(key);
               return (
@@ -276,7 +276,7 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
                   }`}
                   title={`${activeZoneTab} 區 ${seatNum} 號（點擊${isSelected ? '取消' : '加入'}）`}
                 >
-                  <span className="text-[10px] text-white/70">{activeZoneTab}</span>
+                  <span className={`text-[10px] ${isSelected ? 'text-white/75' : 'text-[#212047]/45'}`}>{activeZoneTab}</span>
                   <span className="text-sm">{seatNum}</span>
                 </button>
               );

@@ -2,11 +2,19 @@ import React, { useState } from 'react';
 import { MEMBERS, type AceVivaMember } from '../data/members';
 import {
   type ExceptionSetKey,
+  type PlanSetKey,
   type Participant,
   type ParticipantRole,
   type SetSpecificPreference,
 } from '../utils/seatPlannerEngine';
 import { type AceZoneId } from '../data/schedule';
+
+const NO_MOVE_SET_OPTIONS: { key: PlanSetKey; label: string; shortLabel: string }[] = [
+  { key: 'set2', label: '第 2 局不換', shortLabel: '第 2 局' },
+  { key: 'set3', label: '第 3 局不換', shortLabel: '第 3 局' },
+  { key: 'set4', label: '第 4 局不換', shortLabel: '第 4 局' },
+  { key: 'set5', label: '第 5 局不換', shortLabel: '第 5 局' },
+];
 
 const formatExceptionSetLabel = (setKey: ExceptionSetKey): string => {
   switch (setKey) {
@@ -62,6 +70,21 @@ const EditParticipantModal: React.FC<EditParticipantModalProps> = ({
   const [exceptions, setExceptions] = useState<SetSpecificPreference[]>(
     participant.setExceptions ? [...participant.setExceptions] : []
   );
+  const [noMoveSetKeys, setNoMoveSetKeys] = useState<PlanSetKey[]>(
+    participant.noMoveSetKeys ? [...participant.noMoveSetKeys] : []
+  );
+
+  const toggleNoMoveSet = (key: PlanSetKey) => {
+    setNoMoveSetKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const toggleAllNoMove = () => {
+    const allKeys: PlanSetKey[] = ['set2', 'set3', 'set4', 'set5'];
+    const isAllSelected = allKeys.every((k) => noMoveSetKeys.includes(k));
+    setNoMoveSetKeys(isAllSelected ? [] : allKeys);
+  };
 
   // 新增例外表單 state
   const [newSetKey, setNewSetKey] = useState<ExceptionSetKey>('set1');
@@ -130,6 +153,7 @@ const EditParticipantModal: React.FC<EditParticipantModalProps> = ({
       role,
       targetGirlIds: role === 'flex' ? ['yuri'] : targetGirlIds,
       setExceptions: exceptions.length > 0 ? exceptions : undefined,
+      noMoveSetKeys: noMoveSetKeys.length > 0 ? noMoveSetKeys : undefined,
     });
     onClose();
   };
@@ -321,6 +345,50 @@ const EditParticipantModal: React.FC<EditParticipantModalProps> = ({
             </div>
           )}
 
+          {/* 特殊選項：部分局數不換位鎖定 */}
+          <div className="rounded-2xl border border-[#212047]/10 bg-white p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-black text-[#212047]">
+                特殊選項 · 部分局數不換位（勾選後該局強制維持上一局原座）：
+              </span>
+              <button
+                type="button"
+                onClick={toggleAllNoMove}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition-all ${
+                  NO_MOVE_SET_OPTIONS.every((o) => noMoveSetKeys.includes(o.key))
+                    ? 'bg-[#212047] text-[#5ECBC0]'
+                    : 'bg-[#F4FAF8] text-[#212047] ring-1 ring-[#212047]/15 hover:bg-[#E6F5F1]'
+                }`}
+              >
+                {NO_MOVE_SET_OPTIONS.every((o) => noMoveSetKeys.includes(o.key))
+                  ? '取消全場不換位'
+                  : '一鍵全場不換位'}
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {NO_MOVE_SET_OPTIONS.map((opt) => {
+                const isLocked = noMoveSetKeys.includes(opt.key);
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => toggleNoMoveSet(opt.key)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                      isLocked
+                        ? 'bg-[#212047] text-white shadow-xs ring-2 ring-[#5ECBC0]'
+                        : 'bg-[#F4FAF8] text-[#212047]/75 ring-1 ring-[#212047]/10 hover:bg-[#E6F5F1]'
+                    }`}
+                  >
+                    {isLocked ? `已鎖定：${opt.label}` : opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-[#212047]/60">
+              例如勾選「第 2 局不換、第 3 局不換」，系統會將第 1–3 局綁定為連坐區段，自動為整段挑出最佳固定席位。
+            </p>
+          </div>
+
           {/* 局數特殊例外管理 */}
           <div className="rounded-2xl border border-[#212047]/10 bg-white p-3.5">
             <span className="block text-xs font-black text-[#212047]">
@@ -468,6 +536,23 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
   const [exceptionSetKey, setExceptionSetKey] = useState<ExceptionSetKey>('set1');
   const [exceptionZone, setExceptionZone] = useState('');
   const [exceptionGirlId, setExceptionGirlId] = useState('');
+  const [newNoMoveSetKeys, setNewNoMoveSetKeys] = useState<PlanSetKey[]>([]);
+
+  const toggleNewNoMoveSet = (key: PlanSetKey) => {
+    setNewNoMoveSetKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const toggleParticipantNoMoveSet = (pId: string, setKey: PlanSetKey) => {
+    const updated = participants.map((p) => {
+      if (p.id !== pId) return p;
+      const cur = p.noMoveSetKeys ? [...p.noMoveSetKeys] : [];
+      const next = cur.includes(setKey) ? cur.filter((k) => k !== setKey) : [...cur, setKey];
+      return { ...p, noMoveSetKeys: next.length > 0 ? next : undefined };
+    });
+    onParticipantsChange(updated);
+  };
 
   // 編輯彈窗狀態
   const [editingParticipant, setEditingParticipant] = useState<Participant | null>(null);
@@ -540,6 +625,7 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
       role: roleInput,
       targetGirlIds: roleInput === 'flex' ? ['yuri'] : selectedGirlIds,
       setExceptions: setExceptions.length > 0 ? setExceptions : undefined,
+      noMoveSetKeys: newNoMoveSetKeys.length > 0 ? newNoMoveSetKeys : undefined,
       priority: participants.length + 1,
     };
 
@@ -550,6 +636,7 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
     setShowExceptionInput(false);
     setExceptionZone('');
     setExceptionGirlId('');
+    setNewNoMoveSetKeys([]);
   };
 
   const handleRemoveParticipant = (id: string) => {
@@ -824,6 +911,48 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
               </div>
             )}
 
+            {/* 部分局數不換位快速勾選 */}
+            <div className="mt-3 rounded-xl bg-white p-2.5 ring-1 ring-[#212047]/10">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[11px] font-bold text-[#212047]/75">
+                  部分局數不換位鎖定（可選，勾選之局將維持上一局原座）：
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const all: PlanSetKey[] = ['set2', 'set3', 'set4', 'set5'];
+                    setNewNoMoveSetKeys(
+                      all.every((k) => newNoMoveSetKeys.includes(k)) ? [] : all
+                    );
+                  }}
+                  className="text-[11px] font-bold text-[#3F8E67] underline hover:text-[#212047]"
+                >
+                  {NO_MOVE_SET_OPTIONS.every((o) => newNoMoveSetKeys.includes(o.key))
+                    ? '取消全場不換'
+                    : '全場不換位'}
+                </button>
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {NO_MOVE_SET_OPTIONS.map((opt) => {
+                  const active = newNoMoveSetKeys.includes(opt.key);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => toggleNewNoMoveSet(opt.key)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all ${
+                        active
+                          ? 'bg-[#212047] text-white ring-1 ring-[#5ECBC0]'
+                          : 'bg-[#F4FAF8] text-[#212047]/70 ring-1 ring-[#212047]/10 hover:bg-[#E6F5F1]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* 局數特殊例外折疊面板 */}
             <div className="mt-3">
               <button
@@ -1026,6 +1155,29 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* 部分局數不換位快捷標籤（卡片上直接顯示與一鍵切換） */}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#212047]/5 pt-2 text-[11px]">
+                  <span className="font-bold text-[#212047]/70">不換位鎖定：</span>
+                  {NO_MOVE_SET_OPTIONS.map((opt) => {
+                    const locked = Boolean(p.noMoveSetKeys?.includes(opt.key));
+                    return (
+                      <button
+                        key={`card-nm-${p.id}-${opt.key}`}
+                        type="button"
+                        onClick={() => toggleParticipantNoMoveSet(p.id, opt.key)}
+                        title={locked ? `點擊解除「${opt.label}」` : `點擊設定「${opt.label}」（沿用上一局座位）`}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition-all ${
+                          locked
+                            ? 'bg-[#212047] text-[#7ADAD0] ring-1 ring-[#5ECBC0]'
+                            : 'bg-white text-[#212047]/50 ring-1 ring-[#212047]/10 hover:bg-[#E6F5F1] hover:text-[#212047]'
+                        }`}
+                      >
+                        {locked ? `鎖定 ${opt.shortLabel}` : opt.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
 
                 {/* 局數特殊例外條件展示 */}
                 {p.setExceptions && p.setExceptions.length > 0 && (

@@ -2,7 +2,14 @@ import {
   type AceZoneId,
   type MatchStationSchedule,
   ACTIVE_STATION_ROTATION_SCHEDULES,
-  getSeatPositionMapping,
+  SEATS_PER_ZONE,
+  MAX_PHYSICAL_SEAT_COORD,
+  PROXIMITY_SEAT_THRESHOLD,
+  toPhysicalSeatCoord,
+  getZoneSlotIndexForSeat,
+  getSlotMeta,
+  getSlotCoreMeta,
+  computePhaseDistance,
 } from '../data/schedule';
 import { MEMBERS, type AceVivaMember } from '../data/members';
 
@@ -111,6 +118,8 @@ export interface SetSpecificPreference {
   preferredZone?: AceZoneId; // 指定單一區域（如 A 區）
   preferredZones?: AceZoneId[]; // 指定複選區域（如 ['A', 'C'] 區）
   targetGirlId?: string;     // 指定特定女孩（如璇璇）
+  staySameSeat?: boolean;    // 本局不換位（沿用上一局座位）
+  fixedSeatKey?: string;     // 本局鎖定指定席位（例如 "B-13"）
 }
 
 export interface Participant {
@@ -120,7 +129,44 @@ export interface Participant {
   targetGirlIds: string[];   // 心儀女孩清單（支援複選 1~3 位）
   preferDirectFront?: boolean; // 棄用相容欄位
   setExceptions?: SetSpecificPreference[]; // 局數特殊例外要求
+  noMoveSetKeys?: PlanSetKey[]; // 部分局數不換位（如 ['set2', 'set3'] 表示第 2、3 局沿用上一局座位）
   priority: number; // 數字越小優先度越高（1 開始）
+}
+
+/**
+ * 判斷指定參與者於特定局數（第 2–5 局）是否設定了「不換位（沿用上一局座位）」
+ */
+export function isParticipantNoMoveInSet(
+  participant: Participant,
+  setKey: PlanSetKey
+): boolean {
+  if (setKey === 'set1') return false;
+  if (Array.isArray(participant.noMoveSetKeys) && participant.noMoveSetKeys.includes(setKey)) {
+    return true;
+  }
+  if (Array.isArray(participant.setExceptions)) {
+    const matched = participant.setExceptions.find(
+      (e) => e.staySameSeat && isExceptionMatchingSet(e.setKey, setKey)
+    );
+    if (matched) return true;
+  }
+  return false;
+}
+
+/**
+ * 判斷指定參與者於特定局數是否鎖定了特定席位（例如 "B-13"）
+ */
+export function getParticipantFixedSeatInSet(
+  participant: Participant,
+  setKey: PlanSetKey
+): string | undefined {
+  if (!Array.isArray(participant.setExceptions)) return undefined;
+  const exact = participant.setExceptions.find((e) => e.setKey === setKey && e.fixedSeatKey);
+  if (exact?.fixedSeatKey) return exact.fixedSeatKey;
+  const matched = participant.setExceptions.find(
+    (e) => e.fixedSeatKey && isExceptionMatchingSet(e.setKey, setKey)
+  );
+  return matched?.fixedSeatKey;
 }
 
 /**
@@ -158,6 +204,17 @@ export function sanitizeParticipant(raw: any, defaultIndex = 0): Participant {
     setExceptions = raw.setExceptions.filter((e: any) => e && typeof e === 'object');
   }
 
+  const validNoMoveKeys: PlanSetKey[] = ['set2', 'set3', 'set4', 'set5'];
+  let noMoveSetKeys: PlanSetKey[] | undefined = undefined;
+  if (Array.isArray(raw.noMoveSetKeys) && raw.noMoveSetKeys.length > 0) {
+    const cleaned = Array.from(
+      new Set<PlanSetKey>(
+        raw.noMoveSetKeys.filter((k: any): k is PlanSetKey => validNoMoveKeys.includes(k))
+      )
+    );
+    if (cleaned.length > 0) noMoveSetKeys = cleaned;
+  }
+
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `p_${Date.now()}_${defaultIndex}`,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `球迷 ${defaultIndex + 1}`,
@@ -165,6 +222,7 @@ export function sanitizeParticipant(raw: any, defaultIndex = 0): Participant {
     targetGirlIds,
     preferDirectFront: Boolean(raw.preferDirectFront),
     setExceptions: setExceptions && setExceptions.length > 0 ? setExceptions : undefined,
+    noMoveSetKeys,
     priority: typeof raw.priority === 'number' ? raw.priority : defaultIndex + 1,
   };
 }
@@ -198,6 +256,7 @@ export interface ParticipantSetAssignment {
   comboBonus?: number; // 多推連擊加分
   isPrimaryFallback?: boolean; // 原首推未出席而由下一順位遞補
   hasAnyAttendingTarget?: boolean; // 志願女孩本場是否有任何一位出席
+  isNoMoveLocked?: boolean; // 本局因個人「不換位鎖定」條件強制維持原座
 }
 
 export interface SetPlanResult {
@@ -239,13 +298,20 @@ export interface PhaseRadarDetail {
   zone: AceZoneId;
   slotIndex: 0 | 1 | 2;
   slotName: string;
+  girlCoreSeat: number;
+  girlSeatRange: [number, number];
   isDirectFront: boolean;
   isSameZone: boolean;
+  isWithin8Seats: boolean;
   offsetSeats: number;
+  seatsToCoreCenter: number;
+  signedSeatOffset: number; // 負 = 觀眾左手邊 (C 區側), 正 = 觀眾右手邊 (A 區側), 0 = 正前核心
   offsetText: string;
-  targetSeatLabel: string; // 例如 "C19"、"B12"、"A12"
-  targetXPercent: number;  // 橫樑 X 軸百分比 (0 ~ 100%)
-  seatXPercent: number;    // 觀眾 X 軸百分比 (0 ~ 100%)
+  targetSeatLabel: string; // 例如 "C20"、"B12"、"A5"
+  targetXPercent: number;  // 觀眾視角橫軸 X 百分比 (對齊 74.4 物理座標與 1.2 席樓梯間隔)
+  seatXPercent: number;    // 觀眾座位橫軸 X 百分比
+  fovLeftXPercent: number; // ±8 席黃金拍攝光錐左邊界
+  fovRightXPercent: number; // ±8 席黃金拍攝光錐右邊界
   angleDegrees: number;    // 偏角（負為左偏，正為右偏，0 為直視）
 }
 
@@ -287,6 +353,7 @@ export interface IndividualItineraryStep {
   isPrimaryGoldenZone?: boolean;
   goldenPeriodText?: string;
   comboBadge?: string;
+  isNoMoveLocked?: boolean;
 }
 
 export interface IndividualPlanItinerary {
@@ -308,84 +375,56 @@ export interface IndividualPlanItinerary {
 }
 
 /**
- * 觀眾面向球場視角之全域 X 座標計算（0 ~ 68）：
- * 左手邊：2F C 區（23 號 -> 1 號）-> X: 0 ~ 22
- * 正中央：2F B 區（23 號 -> 1 號）-> X: 23 ~ 45
- * 右手邊：2F A 區（23 號 -> 1 號）-> X: 46 ~ 68
+ * 觀眾面向球場視角之全域 X 座標計算（對齊 cheerleader_ace_viva 24 席 + 1.2 席樓梯間隔規則）：
+ * 物理座標 A: 1..24, B: 26.2..49.2, C: 51.4..74.4 (MAX_PHYSICAL_SEAT_COORD = 74.4)
+ * 觀眾面向球場時，左手邊為 C24 (0.0)，右手邊為 A1 (73.4)
  */
 export function getSpectatorSeatGlobalX(zone: AceZoneId, seatNum: number): number {
-  const clampedSeat = Math.max(1, Math.min(23, seatNum));
-  const innerOffset = 23 - clampedSeat; // 23 號在該區最左 (0)，1 號在該區最右 (22)
-  switch (zone) {
-    case 'C':
-      return innerOffset;
-    case 'B':
-      return 23 + innerOffset;
-    case 'A':
-      return 46 + innerOffset;
-  }
+  const physical = toPhysicalSeatCoord(zone, seatNum);
+  return MAX_PHYSICAL_SEAT_COORD - physical;
 }
 
 /**
- * 女孩站位 slot 在觀眾面向球場視角之 X 座標中心（支援每區 3 人或 4 人站位）：
+ * 觀眾面向球場視角橫軸百分比映射（7% ~ 93%，對齊 cheerleader_ace_viva 雷達比例）
+ */
+export function toAudienceRadarXPercent(physicalCoord: number): number {
+  const raw =
+    7 +
+    ((MAX_PHYSICAL_SEAT_COORD - physicalCoord) / (MAX_PHYSICAL_SEAT_COORD - 1)) * 86;
+  return Math.max(7, Math.min(93, raw));
+}
+
+/**
+ * 女孩站位 slot 在觀眾面向球場視角之 X 座標中心（支援 24 席 3 人與 4 人站位 + 1.2 席樓梯間隔）
  */
 export function getSpectatorGirlGlobalX(
   zone: AceZoneId,
   slot: number,
   numGirlsInZone: number = 3
 ): number {
-  const baseZoneOffset: Record<AceZoneId, number> = {
-    C: 0,
-    B: 23,
-    A: 46,
-  };
-
-  if (numGirlsInZone === 4) {
-    // 4 人站位：由右至左 0: 1-6號, 1: 7-12號, 2: 13-18號, 3: 19-23號
-    const slot4X = [19.5, 13.5, 7.5, 2.0];
-    return baseZoneOffset[zone] + (slot4X[slot] ?? 11);
-  }
-
-  // 標準 3 人站位：0: 1-8號（右）, 1: 9-15號（中）, 2: 16-23號（左）
-  const slot3X: Record<number, number> = {
-    0: 18.5,
-    1: 11.0,
-    2: 3.5,
-  };
-  return baseZoneOffset[zone] + (slot3X[slot] ?? 11);
+  const coreMeta = getSlotCoreMeta(slot, numGirlsInZone);
+  const centerSeat = (coreMeta.minCore + coreMeta.maxCore) / 2;
+  return MAX_PHYSICAL_SEAT_COORD - toPhysicalSeatCoord(zone, centerSeat);
 }
 
 /**
- * 依據座位編號與該區女孩人數，計算觀眾席正前方對應的女孩索引
+ * 依據 24 席規則與該區女孩人數，計算觀眾席正前方對應的女孩索引
+ * 3 人區：1–8 (0), 9–16 (1), 17–24 (2)
+ * 4 人區：1–6 (0), 7–12 (1), 13–18 (2), 19–24 (3)
  */
 export function getSeatSlotIndex(seatNum: number, numGirlsInZone: number): number {
-  if (numGirlsInZone === 4) {
-    if (seatNum <= 6) return 0;
-    if (seatNum <= 12) return 1;
-    if (seatNum <= 18) return 2;
-    return 3;
-  }
-  if (seatNum <= 8) return 0;
-  if (seatNum <= 15) return 1;
-  return 2;
+  return getZoneSlotIndexForSeat(seatNum, numGirlsInZone);
 }
 
 const SLOT_NAMES: Record<number, string> = {
-  0: '右位',
-  1: '中位',
-  2: '左位',
-  3: '最左位',
-};
-
-const SLOT_APPROX_SEAT_NUM: Record<number, number> = {
-  0: 5,
-  1: 12,
-  2: 19,
-  3: 22,
+  0: '觀眾右側',
+  1: '觀眾中央',
+  2: '觀眾左側',
+  3: '觀眾最左',
 };
 
 /**
- * 計算單一座位相對於主要心儀女孩的雷達方位（依據觀眾面向球場視角）
+ * 計算單一座位相對於目標女孩的雷達方位（100% 對齊 cheerleader_ace_viva 24 席與 1.2 席樓梯物理座標規則）
  */
 export function computeTargetGirlRadar(
   assignedSeat: HeldSeat | null,
@@ -426,53 +465,77 @@ export function computeTargetGirlRadar(
     return undefined;
   }
 
-  const sGlobal = getSpectatorSeatGlobalX(assignedSeat.zone, assignedSeat.seat);
+  if (!foundInit) {
+    initZone = afterZone;
+    initSlot = afterSlot;
+  }
+  if (!foundAfter) {
+    afterZone = initZone;
+    afterSlot = initSlot;
+  }
+
+  const userPhysical = toPhysicalSeatCoord(assignedSeat.zone, assignedSeat.seat);
+  const seatXPercent = toAudienceRadarXPercent(userPhysical);
+  const fovLeftXPercent = toAudienceRadarXPercent(
+    Math.min(MAX_PHYSICAL_SEAT_COORD, userPhysical + PROXIMITY_SEAT_THRESHOLD)
+  );
+  const fovRightXPercent = toAudienceRadarXPercent(
+    Math.max(1, userPhysical - PROXIMITY_SEAT_THRESHOLD)
+  );
 
   const buildPhaseDetail = (
     zone: AceZoneId,
     slot: number,
     numGirls: number
   ): PhaseRadarDetail => {
-    const gGlobal = getSpectatorGirlGlobalX(zone, slot, numGirls);
-    const isSameZone = assignedSeat.zone === zone;
+    const dist = computePhaseDistance(
+      assignedSeat.zone,
+      assignedSeat.seat,
+      zone,
+      slot,
+      numGirls
+    );
+    const slotMeta = getSlotMeta(slot, numGirls);
+    const coreMeta = getSlotCoreMeta(slot, numGirls);
+    const girlPhysical = toPhysicalSeatCoord(zone, coreMeta.center);
+    const targetXPercent = toAudienceRadarXPercent(girlPhysical);
 
-    let isDirectFront = false;
-    if (isSameZone) {
-      const mySlot = getSeatSlotIndex(assignedSeat.seat, numGirls);
-      if (mySlot === slot) isDirectFront = true;
-    }
-
-    // 觀眾面向球場：gGlobal > sGlobal 表示在右邊（A 區方向），gGlobal < sGlobal 表示在左邊（C 區方向）
-    const delta = gGlobal - sGlobal;
-    const offsetSeats = Math.round(Math.abs(delta));
-    // 假設觀眾看台與球場站位縱深約等同於 26 個席位寬度
-    const angleRad = Math.atan2(delta, 26);
+    const deltaAudience = (MAX_PHYSICAL_SEAT_COORD - girlPhysical) - (MAX_PHYSICAL_SEAT_COORD - userPhysical);
+    const angleRad = Math.atan2(deltaAudience, 26);
     const angleDegrees = Math.round((angleRad * 180) / Math.PI);
 
-    let offsetText = '▲ 正前方直視';
-    if (!isDirectFront) {
-      if (delta < 0) {
-        offsetText = isSameZone ? `◀ 左前 ${offsetSeats} 席` : `◀ 左前 ${offsetSeats} 席 (${zone}區)`;
-      } else {
-        offsetText = isSameZone ? `右前 ${offsetSeats} 席 ▶` : `右前 ${offsetSeats} 席 ▶ (${zone}區)`;
-      }
+    const signedOffset = dist.signedSeatOffset;
+    let offsetText = '▲ 正前方 0 席';
+    if (signedOffset < 0) {
+      offsetText = dist.isSameZone
+        ? `◀ 左前 ${Math.abs(signedOffset)} 席`
+        : `◀ 左前 ${Math.abs(signedOffset)} 席 (${zone}區)`;
+    } else if (signedOffset > 0) {
+      offsetText = dist.isSameZone
+        ? `右前 ${signedOffset} 席 ▶`
+        : `右前 ${signedOffset} 席 ▶ (${zone}區)`;
+    } else if (dist.isDirectFront) {
+      offsetText = '▲ 正前方 0 席';
     }
-
-    const targetSeatLabel = `${zone}${SLOT_APPROX_SEAT_NUM[slot] || 12}`;
-    const targetXPercent = Math.max(2, Math.min(98, (gGlobal / 68) * 100));
-    const seatXPercent = Math.max(2, Math.min(98, (sGlobal / 68) * 100));
 
     return {
       zone,
       slotIndex: (slot > 2 ? 2 : slot) as 0 | 1 | 2,
       slotName: SLOT_NAMES[slot] || '應援位',
-      isDirectFront,
-      isSameZone,
-      offsetSeats,
+      girlCoreSeat: coreMeta.center,
+      girlSeatRange: slotMeta.range,
+      isDirectFront: dist.isDirectFront,
+      isSameZone: dist.isSameZone,
+      isWithin8Seats: dist.isWithin12Seats,
+      offsetSeats: dist.seatsToCoreCenter,
+      seatsToCoreCenter: dist.seatsToCoreCenter,
+      signedSeatOffset: signedOffset,
       offsetText,
-      targetSeatLabel,
+      targetSeatLabel: `${zone}${coreMeta.center}`,
       targetXPercent,
       seatXPercent,
+      fovLeftXPercent,
+      fovRightXPercent,
       angleDegrees,
     };
   };
@@ -492,7 +555,7 @@ export function computeTargetGirlRadar(
 }
 
 /**
- * 計算觀眾席座位全域座標到特定站位女孩的距離與方向（依據觀眾面向球場視角）
+ * 計算觀眾席座位全域座標到特定站位女孩的距離與方向（對齊 24 席 + 1.2 席樓梯物理座標規則）
  */
 export function calculateSeatToGirlDistance(
   seatZone: AceZoneId,
@@ -501,25 +564,27 @@ export function calculateSeatToGirlDistance(
   girlSlotIndex: number,
   numGirlsInZone: number = 3
 ): { distance: number; directionText: string; isDirectFront: boolean } {
-  const sGlobal = getSpectatorSeatGlobalX(seatZone, seatNum);
-  const gGlobal = getSpectatorGirlGlobalX(girlZone, girlSlotIndex, numGirlsInZone);
-  const dist = Math.abs(gGlobal - sGlobal);
-
-  const isSameZone = seatZone === girlZone;
-  let isDirectFront = false;
-  if (isSameZone) {
-    const mySlot = getSeatSlotIndex(seatNum, numGirlsInZone);
-    if (mySlot === girlSlotIndex) isDirectFront = true;
-  }
+  const distDetail = computePhaseDistance(
+    seatZone,
+    seatNum,
+    girlZone,
+    girlSlotIndex,
+    numGirlsInZone
+  );
 
   let directionText = '正前方直視';
-  if (!isDirectFront) {
-    const delta = gGlobal - sGlobal;
-    const dir = delta < 0 ? '左前方' : '右前方';
-    directionText = isSameZone ? `同區${dir}約 ${Math.round(dist)} 席` : `跨區${dir}約 ${Math.round(dist)} 席`;
+  if (!distDetail.isDirectFront) {
+    const dir = distDetail.signedSeatOffset < 0 ? '左前方' : '右前方';
+    directionText = distDetail.isSameZone
+      ? `同區${dir}約 ${distDetail.seatsToCoreCenter} 席`
+      : `跨區${dir}約 ${distDetail.seatsToCoreCenter} 席`;
   }
 
-  return { distance: dist, directionText, isDirectFront };
+  return {
+    distance: distDetail.seatsToCoreCenter,
+    directionText,
+    isDirectFront: distDetail.isDirectFront,
+  };
 }
 
 /**
@@ -1137,11 +1202,26 @@ export function solveSetPlan(
       // 軟性換位懲罰（續留原座免扣分，移動座位扣除 swapPenalty）
       const moveCost = prevSeat && prevSeat.key !== seat.key ? swapPenalty : 0;
 
+      // 強約束 1：部分局數「不換位鎖定」（staySameSeat / noMoveSetKeys）
+      let hardLockAdjustment = 0;
+      const mustStaySame = isParticipantNoMoveInSet(p, setStation.setKey);
+      if (mustStaySame && prevSeat) {
+        hardLockAdjustment += seat.key === prevSeat.key ? 2000 : -2000;
+      }
+
+      // 強約束 2：鎖定指定具體席位（fixedSeatKey）
+      const fixedSeatKey = getParticipantFixedSeatInSet(p, setStation.setKey);
+      if (fixedSeatKey) {
+        hardLockAdjustment += seat.key === fixedSeatKey ? 2500 : -2500;
+      }
+
       // 效用非線性微調：避免把某人塞到極差遠距位置
       const rawScore = evaluation.satisfactionScore;
       const equityScore = rawScore < 45 ? rawScore - (45 - rawScore) * 0.8 : rawScore;
 
-      weightRow.push(equityScore + rolePriorityBase + historicalBonus + goldenAdjustment - moveCost);
+      weightRow.push(
+        equityScore + rolePriorityBase + historicalBonus + goldenAdjustment - moveCost + hardLockAdjustment
+      );
     });
 
     evalMatrix.push(evalRow);
@@ -1199,6 +1279,7 @@ export function solveSetPlan(
         comboBonus: evaluation.comboBonus,
         isPrimaryFallback: evaluation.isPrimaryFallback,
         hasAnyAttendingTarget: evaluation.hasAnyAttendingTarget,
+        isNoMoveLocked: isParticipantNoMoveInSet(p, setStation.setKey),
       });
     } else {
       unassignedParticipants.push(p);
@@ -1281,6 +1362,7 @@ function refreshMoveFlagsAndUnassigned(
 }
 
 interface FullMatchObjective {
+  constraintViolations: number; // 違反「不換位鎖定」或「指定座位鎖定」的總次數（最高優先級必須為 0）
   missingAllCount: number; // 全 5 局皆未達標人數
   missingCoreCount: number; // 前 3 局必打局未達標人數
   minFinalScore: number; // 一般球迷最低個人最終得分
@@ -1289,7 +1371,7 @@ interface FullMatchObjective {
 }
 
 /**
- * 評估 5 局全域聯合最佳化目標函數（分級權重：前 3 局 1.0、第 4/5 局 0.5）
+ * 評估 5 局全域聯合最佳化目標函數（第 0 順位嚴格守住不換位與鎖位硬約束；分級權重：前 3 局 1.0、第 4/5 局 0.5）
  */
 function evaluateFullMatchObjective(
   setsResults: SetPlanResult[],
@@ -1297,15 +1379,28 @@ function evaluateFullMatchObjective(
   swapPenalty: number
 ): FullMatchObjective {
   const numSets = setsResults.length;
+  const participantMap = new Map(participants.map((p) => [p.id, p]));
   let totalMoves = 0;
+  let constraintViolations = 0;
   const prevSeatByP = new Map<string, string>();
 
   for (let sIdx = 0; sIdx < numSets; sIdx++) {
-    for (const a of setsResults[sIdx].assignments) {
+    const setRes = setsResults[sIdx];
+    for (const a of setRes.assignments) {
+      const pObj = participantMap.get(a.participantId);
       if (a.assignedSeat) {
         const prevKey = prevSeatByP.get(a.participantId);
         if (prevKey && prevKey !== a.assignedSeat.key) {
           totalMoves++;
+          if (pObj && isParticipantNoMoveInSet(pObj, setRes.setKey)) {
+            constraintViolations++;
+          }
+        }
+        if (pObj) {
+          const fixedKey = getParticipantFixedSeatInSet(pObj, setRes.setKey);
+          if (fixedKey && fixedKey !== a.assignedSeat.key) {
+            constraintViolations++;
+          }
         }
         prevSeatByP.set(a.participantId, a.assignedSeat.key);
       }
@@ -1315,6 +1410,7 @@ function evaluateFullMatchObjective(
   const fanParticipants = participants.filter((p) => p.role !== 'flex');
   if (fanParticipants.length === 0) {
     return {
+      constraintViolations,
       missingAllCount: 0,
       missingCoreCount: 0,
       minFinalScore: 100,
@@ -1369,6 +1465,7 @@ function evaluateFullMatchObjective(
   }
 
   return {
+    constraintViolations,
     missingAllCount,
     missingCoreCount,
     minFinalScore: minFinalScore === Infinity ? 0 : minFinalScore,
@@ -1382,7 +1479,11 @@ function isObjectiveBetter(
   current: FullMatchObjective,
   strategy: SolverStrategy
 ): boolean {
-  // 1. 最優先：減少全 5 局皆未達標人數
+  // 0. 絕對最優先：不得違反任何「不換位鎖定」或「指定座位鎖定」硬約束
+  if (candidate.constraintViolations !== current.constraintViolations) {
+    return candidate.constraintViolations < current.constraintViolations;
+  }
+  // 1. 優先：減少全 5 局皆未達標人數
   if (candidate.missingAllCount !== current.missingAllCount) {
     return candidate.missingAllCount < current.missingAllCount;
   }
@@ -1549,6 +1650,7 @@ export function solveFullMatchPlan(
       comboBonus: evaluation.comboBonus,
       isPrimaryFallback: evaluation.isPrimaryFallback,
       hasAnyAttendingTarget: evaluation.hasAnyAttendingTarget,
+      isNoMoveLocked: isParticipantNoMoveInSet(p, expandedSets[sIdx].setKey),
     };
   };
 
@@ -1746,6 +1848,85 @@ export function solveFullMatchPlan(
         }
       }
     }
+
+    // (3E) 連坐鎖定區塊整體換座（針對設定「部分局數不換位」或「全場不換位」者，嘗試讓整段連坐區塊改配另一席更佳座位）
+    if (!refined) {
+      outerBlock: for (let pIdx = 0; pIdx < safeParticipants.length; pIdx++) {
+        const p = safeParticipants[pIdx];
+        // 拆出該員之連續不換位區塊（長度 >= 2 局）
+        const blocks: number[][] = [];
+        let curBlock: number[] = [0];
+        for (let sIdx = 1; sIdx < setsResults.length; sIdx++) {
+          if (isParticipantNoMoveInSet(p, expandedSets[sIdx].setKey)) {
+            curBlock.push(sIdx);
+          } else {
+            if (curBlock.length >= 2) blocks.push(curBlock);
+            curBlock = [sIdx];
+          }
+        }
+        if (curBlock.length >= 2) blocks.push(curBlock);
+
+        for (const block of blocks) {
+          const curSeatKey = setsResults[block[0]].assignments[pIdx]?.assignedSeat?.key;
+          if (!curSeatKey) continue;
+          const curSeatIdx = seatIdxMap.get(curSeatKey);
+          if (curSeatIdx === undefined) continue;
+
+          // 嘗試將整段連坐區塊由 curSeatIdx 換成另一個目標座位 altSeatIdx
+          for (let altSeatIdx = 0; altSeatIdx < safeHeldSeats.length; altSeatIdx++) {
+            if (altSeatIdx === curSeatIdx) continue;
+            const altSeatKey = safeHeldSeats[altSeatIdx].key;
+
+            // 備份該區塊各局原本的指派狀態
+            const backup: { sIdx: number; idxA: number; oldA: ParticipantSetAssignment; idxB?: number; oldB?: ParticipantSetAssignment }[] = [];
+            let validApply = true;
+
+            for (const sIdx of block) {
+              const list = setsResults[sIdx].assignments;
+              const myAssign = list[pIdx];
+              if (!myAssign || !myAssign.assignedSeat) {
+                validApply = false;
+                break;
+              }
+              const holderIdx = list.findIndex(
+                (a, idx) => idx !== pIdx && a.assignedSeat?.key === altSeatKey
+              );
+              if (holderIdx !== -1) {
+                const holderAssign = list[holderIdx];
+                const holderPIdx = participantIdxMap.get(holderAssign.participantId);
+                if (holderPIdx === undefined) {
+                  validApply = false;
+                  break;
+                }
+                backup.push({ sIdx, idxA: pIdx, oldA: myAssign, idxB: holderIdx, oldB: holderAssign });
+                list[pIdx] = buildAssignmentCached(pIdx, altSeatIdx, sIdx);
+                list[holderIdx] = buildAssignmentCached(holderPIdx, curSeatIdx, sIdx);
+              } else {
+                backup.push({ sIdx, idxA: pIdx, oldA: myAssign });
+                list[pIdx] = buildAssignmentCached(pIdx, altSeatIdx, sIdx);
+              }
+            }
+
+            if (validApply) {
+              const nextObj = evaluateFullMatchObjective(setsResults, safeParticipants, swapPenalty);
+              if (isObjectiveBetter(nextObj, curObjective, strategy)) {
+                curObjective = nextObj;
+                refined = true;
+                break outerBlock;
+              }
+            }
+
+            // 還原備份
+            for (const item of backup) {
+              setsResults[item.sIdx].assignments[item.idxA] = item.oldA;
+              if (item.idxB !== undefined && item.oldB) {
+                setsResults[item.sIdx].assignments[item.idxB] = item.oldB;
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   const totalMoves = refreshMoveFlagsAndUnassigned(setsResults, safeHeldSeats);
@@ -1930,6 +2111,7 @@ export function getIndividualPlanItinerary(
         isPrimaryGoldenZone: assignment.isPrimaryGoldenZone,
         goldenPeriodText: assignment.goldenPeriodText,
         comboBadge: assignment.comboBadge,
+        isNoMoveLocked: assignment.isNoMoveLocked,
       });
     }
   }
@@ -1990,7 +2172,7 @@ export function parseSeatsInput(inputStr: string): HeldSeat[] {
     const rawZone = match[1].toUpperCase() as AceZoneId;
     const seatNum = parseInt(match[2], 10);
 
-    if (seatNum >= 1 && seatNum <= 23) {
+    if (seatNum >= 1 && seatNum <= SEATS_PER_ZONE) {
       const key = `${rawZone}-${seatNum}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -2100,6 +2282,7 @@ export interface PlanSavedConfig {
     targetGirlIds: string[];
     preferDirectFront?: boolean;
     setExceptions?: SetSpecificPreference[];
+    noMoveSetKeys?: PlanSetKey[];
     priority: number;
   }[];
 }
@@ -2124,6 +2307,7 @@ export function exportPlanConfigToString(
       role: p.role,
       targetGirlIds: p.targetGirlIds,
       setExceptions: p.setExceptions,
+      noMoveSetKeys: p.noMoveSetKeys,
       priority: p.priority || idx + 1,
     })),
   };
@@ -2178,11 +2362,23 @@ export function parsePlanConfigFromString(jsonStr: string): {
                 setExceptions.push({
                   setKey: e.setKey,
                   preferredZone: e.preferredZone,
+                  preferredZones: Array.isArray(e.preferredZones) ? e.preferredZones : undefined,
                   targetGirlId: e.targetGirlId,
+                  staySameSeat: Boolean(e.staySameSeat) || undefined,
+                  fixedSeatKey: typeof e.fixedSeatKey === 'string' ? e.fixedSeatKey : undefined,
                 });
               }
             });
           }
+
+          const validNoMoveKeys: PlanSetKey[] = ['set2', 'set3', 'set4', 'set5'];
+          const noMoveSetKeys: PlanSetKey[] = Array.isArray(p.noMoveSetKeys)
+            ? Array.from(
+                new Set<PlanSetKey>(
+                  p.noMoveSetKeys.filter((k: any): k is PlanSetKey => validNoMoveKeys.includes(k))
+                )
+              )
+            : [];
 
           participants.push({
             id: `p-cfg-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 3)}`,
@@ -2191,6 +2387,7 @@ export function parsePlanConfigFromString(jsonStr: string): {
             targetGirlIds: targetGirlIds.length > 0 ? targetGirlIds : ['yuri'],
             preferDirectFront: Boolean(p.preferDirectFront),
             setExceptions: setExceptions.length > 0 ? setExceptions : undefined,
+            noMoveSetKeys: noMoveSetKeys.length > 0 ? noMoveSetKeys : undefined,
             priority: typeof p.priority === 'number' ? p.priority : idx + 1,
           });
         }

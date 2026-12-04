@@ -1,25 +1,20 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   type FullMatchPlanResult,
   type PlanSetKey,
   type SolverStrategy,
   type TargetGirlRadarPill,
   STRATEGY_CONFIGS,
+  computeTargetGirlRadar,
+  expandMatchToFiveSets,
   formatPlanTextForSharing,
   getIndividualPlanItinerary,
   formatIndividualPlanText,
 } from '../utils/seatPlannerEngine';
 import { type AceVivaMember } from '../data/members';
 
-const RADAR_PALETTE = [
-  { solid: '#F59E0B', text: 'text-[#FBBF24]', ring: 'ring-[#F59E0B]', bg: 'bg-[#F59E0B]' },
-  { solid: '#F472B6', text: 'text-pink-300', ring: 'ring-pink-400', bg: 'bg-pink-400' },
-  { solid: '#38BDF8', text: 'text-sky-300', ring: 'ring-sky-400', bg: 'bg-sky-400' },
-  { solid: '#A78BFA', text: 'text-violet-300', ring: 'ring-violet-400', bg: 'bg-violet-400' },
-];
-
 /**
- * 觀眾面向球場視角看主推及所有推女孩雷達圖（依據真實球場看台視角與官方圖卡風格）
+ * 觀眾第一視角頭像雷達圖（100% 對齊 cheerleader_ace_viva 24 席 + 1.2 席樓梯物理座標與 3 層防撞演算法）
  */
 const VisualSeatRadarCard: React.FC<{
   radar: TargetGirlRadarPill;
@@ -28,362 +23,363 @@ const VisualSeatRadarCard: React.FC<{
   frontGirlAfter10: AceVivaMember | null;
 }> = ({ radar, allRadars, frontGirlInit, frontGirlAfter10 }) => {
   const radarsList = allRadars && allRadars.length > 0 ? allRadars : [radar];
-  const hasMultipleTargets = radarsList.length > 1;
-  const [focusedGirlId, setFocusedGirlId] = useState<string | 'ALL'>('ALL');
+  const [scorePhase, setScorePhase] = useState<'after10' | 'initial'>('after10');
+  const [focusedGirlId, setFocusedGirlId] = useState<string>(radar.targetGirlId);
 
-  const activeSingleRadar =
-    focusedGirlId === 'ALL'
-      ? radar
-      : radarsList.find((r) => r.targetGirlId === focusedGirlId) || radar;
+  const activeRadar =
+    radarsList.find((r) => r.targetGirlId === focusedGirlId) || radarsList[0] || radar;
 
-  const isMultiCanvas = hasMultipleTargets && focusedGirlId === 'ALL';
-  const seatX = activeSingleRadar.initial.seatXPercent;
-  const initX = activeSingleRadar.initial.targetXPercent;
-  const afterX = activeSingleRadar.after10.targetXPercent;
+  const activePhase = scorePhase === 'initial' ? activeRadar.initial : activeRadar.after10;
+  const otherPhase = scorePhase === 'initial' ? activeRadar.after10 : activeRadar.initial;
+
+  const isNear = activePhase.isWithin8Seats;
+  const offset = activePhase.signedSeatOffset;
+  const seatsDiff = activePhase.seatsToCoreCenter;
+  const userX = activePhase.seatXPercent;
+  const fovLeftX = activePhase.fovLeftXPercent;
+  const fovRightX = activePhase.fovRightXPercent;
+
+  const shortRelativeBadge =
+    offset === 0
+      ? '▲ 正前方 0 席'
+      : offset < 0
+        ? `◀ 左前 ${Math.abs(offset)} 席`
+        : `右前 ${offset} 席 ▶`;
+
+  // 依照目前時段建立所有想看女孩之雷達頭像 Pin，並套用 3 層防撞高度分層（rowTier: 0 | 1 | 2）
+  const rawPins = radarsList
+    .map((item, idx) => {
+      const phase = scorePhase === 'initial' ? item.initial : item.after10;
+      return {
+        item,
+        order: item.preferenceOrder || idx + 1,
+        phase,
+        pinX: phase.targetXPercent,
+        isActiveTarget: item.targetGirlId === activeRadar.targetGirlId,
+      };
+    })
+    .sort((a, b) => a.pinX - b.pinX);
+
+  const lastXByTier: [number, number, number] = [-100, -100, -100];
+  const radarPins = rawPins.map((pin) => {
+    const clampedX = Math.max(11, Math.min(89, pin.pinX));
+    let chosenTier: 0 | 1 | 2 = 0;
+    for (const tier of [0, 1, 2] as const) {
+      if (clampedX - lastXByTier[tier] >= 15) {
+        chosenTier = tier;
+        break;
+      }
+      if (tier === 2) {
+        chosenTier =
+          lastXByTier[0] <= lastXByTier[1]
+            ? lastXByTier[0] <= lastXByTier[2]
+              ? 0
+              : 2
+            : lastXByTier[1] <= lastXByTier[2]
+              ? 1
+              : 2;
+      }
+    }
+    lastXByTier[chosenTier] = clampedX;
+    return { ...pin, pinX: clampedX, rowTier: chosenTier };
+  });
+
+  const nearFavCount = radarPins.filter((p) => p.phase.isWithin8Seats).length;
+  const seatShortLabel = radar.seatLabel.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '');
+  const gradId = `audienceUpwardFov-${seatShortLabel}-${activeRadar.targetGirlId}-${scorePhase}`;
 
   return (
-    <div className="mt-3.5 overflow-hidden rounded-2xl border border-[#212047]/20 bg-[#111A2E] text-white shadow-md">
-      {/* 頂部標題與正前女孩直視快速列 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#18233C] px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#E2B855] text-[10px] font-black text-[#212047]">
-            ★
+    <div className="mt-3 rounded-2xl border border-[#5ECBC0]/40 bg-[#181736] p-3 text-white shadow-inner sm:p-4">
+      {/* 1. 頂部精簡狀態列：你(座位) → ★目標推(站位區間) + 相對席位徽章 */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono-num text-xs font-black text-white sm:text-sm">
+            你 ({seatShortLabel}) → ★ {activeRadar.targetGirlName} ({activePhase.zone}
+            {activePhase.girlSeatRange[0]}–{activePhase.girlSeatRange[1]})
           </span>
-          <span className="text-xs font-black text-white">
-            {isMultiCanvas
-              ? `所有推全方位雷達（${radarsList.length} 位）`
-              : `${activeSingleRadar.targetGirlName} 在 2F ${activeSingleRadar.targetGirlZone} 區`}
-          </span>
-          <span className="text-[10px] font-medium text-white/60">
-            （面向球場視角雷達圖）
+          <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#7ADAD0]">
+            {scorePhase === 'initial' ? '開局 0–10 分' : '破 10 分主力'}
           </span>
         </div>
-
-        {/* 本座正前方直視對象 */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="font-bold text-white/70">你({radar.seatLabel})正前：</span>
-          {frontGirlInit && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 font-bold text-[#5ECBC0] ring-1 ring-[#5ECBC0]/30">
-              <img
-                src={`./images/avatars/${frontGirlInit.id}.jpg`}
-                alt=""
-                className="h-3.5 w-3.5 rounded-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-              <span>0-10分 {frontGirlInit.name}</span>
-            </span>
-          )}
-          {frontGirlAfter10 && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 font-bold text-[#FBBF24] ring-1 ring-[#FBBF24]/30">
-              <img
-                src={`./images/avatars/${frontGirlAfter10.id}.jpg`}
-                alt=""
-                className="h-3.5 w-3.5 rounded-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-              <span>破10分 {frontGirlAfter10.name}</span>
-            </span>
-          )}
-        </div>
+        <span
+          className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono-num text-[11px] font-black ${
+            isNear ? 'bg-[#5BAE84] text-white' : 'bg-amber-400 text-[#212047]'
+          }`}
+        >
+          {shortRelativeBadge}
+        </span>
       </div>
 
-      {/* 多推切換列：支援一次檢視所有推或單獨聚焦某一位 */}
-      {hasMultipleTargets && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 bg-[#131D33] px-3.5 py-2">
-          <span className="mr-1 text-[10px] font-bold text-white/60">雷達顯示：</span>
-          <button
-            type="button"
-            onClick={() => setFocusedGirlId('ALL')}
-            className={`rounded-full px-2.5 py-0.5 text-[10px] font-black transition-all ${
-              focusedGirlId === 'ALL'
-                ? 'bg-[#5ECBC0] text-[#111A2E] shadow-xs'
-                : 'bg-white/10 text-white/75 hover:bg-white/20'
-            }`}
-          >
-            全部推 ({radarsList.length})
-          </button>
-          {radarsList.map((item, idx) => {
-            const pal = RADAR_PALETTE[idx % RADAR_PALETTE.length];
-            const isSelected = focusedGirlId === item.targetGirlId;
-            return (
-              <button
-                key={item.targetGirlId}
-                type="button"
-                onClick={() =>
-                  setFocusedGirlId(isSelected ? 'ALL' : item.targetGirlId)
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold transition-all ${
-                  isSelected
-                    ? `bg-white text-[#111A2E] ring-2 ${pal.ring}`
-                    : 'bg-white/10 text-white/85 hover:bg-white/20'
-                }`}
-              >
-                <span className={`h-2 w-2 rounded-full ${pal.bg}`} />
-                <span>
-                  {item.preferenceOrder || idx + 1}推 {item.targetGirlName} ({item.targetGirlZone}區)
-                </span>
-              </button>
-            );
-          })}
+      {/* 2. 所有想看女孩（主推）頭像速覽切換列（依物理距離由近至遠排序） */}
+      {radarPins.length > 1 && (
+        <div className="mt-2 flex items-center gap-2 overflow-x-auto rounded-xl bg-white/[0.06] px-2.5 py-1.5 ring-1 ring-white/10">
+          <span className="shrink-0 font-mono-num text-[10px] font-bold text-[#7ADAD0]">
+            想看女孩 ({nearFavCount}/{radarPins.length} 在 8 席內)
+          </span>
+          <div className="flex items-center gap-2">
+            {[...radarPins]
+              .sort((a, b) => a.phase.seatsToCoreCenter - b.phase.seatsToCoreCenter)
+              .map((p) => {
+                const pNear = p.phase.isWithin8Seats;
+                const diff = p.phase.seatsToCoreCenter;
+                return (
+                  <button
+                    key={`fav-strip-${p.item.targetGirlId}`}
+                    type="button"
+                    onClick={() => setFocusedGirlId(p.item.targetGirlId)}
+                    title={`${p.order}推 ${p.item.targetGirlName} · ${p.phase.zone}${p.phase.girlCoreSeat} (${diff}席)`}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-0.5 font-mono-num text-[10px] font-extrabold transition-all ${
+                      p.isActiveTarget
+                        ? 'bg-[#5BAE84] text-white ring-1 ring-white'
+                        : pNear
+                          ? 'bg-[#5ECBC0]/20 text-[#7ADAD0] ring-1 ring-[#5ECBC0]/60 hover:bg-[#5BAE84] hover:text-white'
+                          : 'bg-white/10 text-white/75 hover:bg-white/20'
+                    }`}
+                  >
+                    <img
+                      src={`./images/avatars/${p.item.targetGirlId}.jpg`}
+                      alt={p.item.targetGirlName}
+                      className="h-6 w-6 rounded-full object-cover ring-1 ring-white/40"
+                      onError={(e) => {
+                        (e.target as HTMLElement).style.display = 'none';
+                      }}
+                    />
+                    <span>
+                      {p.order}推 {p.item.targetGirlName}
+                    </span>
+                    <span className="opacity-85">
+                      {p.phase.zone}
+                      {p.phase.girlCoreSeat}
+                    </span>
+                    <span className={pNear ? 'text-[#A7F3D0]' : 'text-amber-300'}>
+                      {diff === 0 ? '0席' : `${diff}席`}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
         </div>
       )}
 
-      {/* 看台面向球場三區橫樑：左 C 區 (23->1) · 中 B 區 (23->1) · 右 A 區 (23->1) */}
-      <div className="grid grid-cols-3 border-b border-white/10 bg-[#0E1526] text-center text-[10px] font-black">
-        <div className="border-r border-white/5 py-1.5 text-sky-300">
-          ◀ 左手邊：2F C 區 (23→1號)
-        </div>
-        <div className="border-r border-white/5 py-1.5 text-emerald-300">
-          正中央：2F B 區 (23→1號)
-        </div>
-        <div className="py-1.5 text-amber-300">
-          右手邊：2F A 區 (23→1號) ▶
-        </div>
+      {/* 3. 看台面向球場三區橫樑（每區 24 席，左 C24→1 · 中 B24→1 · 右 A24→1） */}
+      <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center font-mono-num text-[10px] font-bold sm:text-xs">
+        {(
+          [
+            { id: 'C', label: '◀ 左手邊：2F C 區 (24→1號)', mobileLabel: '◀ C區 24→1' },
+            { id: 'B', label: '正中央：2F B 區 (24→1號)', mobileLabel: 'B區 24→1' },
+            { id: 'A', label: '右手邊：2F A 區 (24→1號) ▶', mobileLabel: 'A區 24→1 ▶' },
+          ] as const
+        ).map((zItem) => (
+          <div
+            key={zItem.id}
+            className={`rounded-lg px-1 py-1 whitespace-nowrap ${
+              radar.seatLabel.startsWith(zItem.id)
+                ? 'bg-[#5BAE84]/35 text-[#7ADAD0] ring-1 ring-[#5ECBC0]'
+                : 'bg-white/[0.06] text-white/60'
+            }`}
+          >
+            <span className="sm:hidden">{zItem.mobileLabel}</span>
+            <span className="hidden sm:inline">{zItem.label}</span>
+          </div>
+        ))}
       </div>
 
-      {/* 視覺視角畫布（SVG 射線雷達） */}
-      <div className="relative px-3 py-3">
+      {/* 4. 視覺雷達畫布（對齊 cheerleader_ace_viva 觀眾往上第一視角 + 3 層頭像防撞） */}
+      <div className="relative mt-2 h-48 w-full overflow-hidden rounded-xl bg-[#212047]/95 ring-1 ring-white/15 sm:h-52">
+        {/* 頂部 1F 球場導引條 */}
+        <div className="absolute inset-x-2 top-1.5 z-10 flex items-center justify-center rounded-md bg-[#5BAE84]/25 px-2 py-0.5 text-center font-mono-num text-[10px] font-bold text-[#7ADAD0] ring-1 ring-[#5BAE84]/40">
+          <span className="truncate sm:hidden">▲ 1F 球場（觀眾往上視角）▲</span>
+          <span className="hidden truncate sm:inline">
+            ▲ 前方 1F 球員席 ＆ 中央比賽球場（區間間隔 1.2 席樓梯 · 觀眾視線往上看 ▲）▲
+          </span>
+        </div>
+
         <svg
-          viewBox="0 0 100 80"
-          className={`${isMultiCanvas ? 'h-44' : 'h-36'} w-full overflow-visible`}
+          viewBox="0 0 100 100"
           preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full"
         >
           <defs>
-            {/* 視線扇形漸層 */}
-            <linearGradient id={`coneGrad-${radar.seatLabel}`} x1="0%" y1="100%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor="#5ECBC0" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="#5ECBC0" stopOpacity="0.03" />
+            <linearGradient id={gradId} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#5ECBC0" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#5ECBC0" stopOpacity="0.05" />
             </linearGradient>
           </defs>
 
-          {/* 視線好拍扇形錐體（以座位為原點向上發射） */}
-          <polygon
-            points={`${seatX},70 ${Math.max(0, seatX - 16)},12 ${Math.min(100, seatX + 16)},12`}
-            fill={`url(#coneGrad-${radar.seatLabel})`}
+          {/* 區間樓梯分隔虛線（C | B 與 B | A） */}
+          <line
+            x1="33.33"
+            y1="16"
+            x2="33.33"
+            y2="92"
+            stroke="rgba(255,255,255,0.14)"
+            strokeWidth="0.6"
+            strokeDasharray="2 2"
+          />
+          <line
+            x1="66.67"
+            y1="16"
+            x2="66.67"
+            y2="92"
+            stroke="rgba(255,255,255,0.14)"
+            strokeWidth="0.6"
+            strokeDasharray="2 2"
           />
 
-          {isMultiCanvas ? (
-            <>
-              {/* 多推同時繪製：每推以專屬顏色標示破 10 分主力射線與開局淡色虛線 */}
-              {radarsList.map((item, idx) => {
-                const pal = RADAR_PALETTE[idx % RADAR_PALETTE.length];
-                const yTarget = 16 + idx * 14;
-                return (
-                  <g key={item.targetGirlId}>
-                    <line
-                      x1={`${seatX}%`}
-                      y1="70%"
-                      x2={`${item.initial.targetXPercent}%`}
-                      y2={`${yTarget}%`}
-                      stroke={pal.solid}
-                      strokeOpacity="0.45"
-                      strokeWidth="1.1"
-                      strokeDasharray="2.5 2"
-                    />
-                    <line
-                      x1={`${seatX}%`}
-                      y1="70%"
-                      x2={`${item.after10.targetXPercent}%`}
-                      y2={`${yTarget}%`}
-                      stroke={pal.solid}
-                      strokeWidth={idx === 0 ? '2.2' : '1.7'}
-                    />
-                  </g>
-                );
-              })}
-            </>
-          ) : (
-            <>
-              {/* 單推雙時段精細射線：開局虛線 + 破 10 分實線 */}
-              <line
-                x1={`${seatX}%`}
-                y1="70%"
-                x2={`${initX}%`}
-                y2="22%"
-                stroke="#5ECBC0"
-                strokeWidth="1.5"
-                strokeDasharray="3 2"
-              />
-              <line
-                x1={`${seatX}%`}
-                y1="70%"
-                x2={`${afterX}%`}
-                y2="22%"
-                stroke="#F59E0B"
-                strokeWidth="2.2"
-              />
-            </>
-          )}
+          {/* 前方女孩舞台線 (y=28) 與底部觀眾席線 (y=82) */}
+          <line x1="4" y1="28" x2="96" y2="28" stroke="rgba(94,203,192,0.4)" strokeWidth="1" />
+          <line x1="4" y1="82" x2="96" y2="82" stroke="rgba(255,255,255,0.22)" strokeWidth="0.8" />
 
-          {/* 座位基底光暈 */}
-          <circle cx={`${seatX}%`} cy="70%" r="3" fill="#5ECBC0" opacity="0.8" />
-          <circle cx={`${seatX}%`} cy="70%" r="1.5" fill="#FFFFFF" />
+          {/* ±8 席黃金好拍扇形光錐（依 74.4 物理座標投射） */}
+          <polygon points={`${userX},82 ${fovLeftX},28 ${fovRightX},28`} fill={`url(#${gradId})`} />
+
+          {/* 觀眾座位向上連至所有想看女孩的視線射線 */}
+          {radarPins.map((pin) => {
+            const pNear = pin.phase.isWithin8Seats;
+            const targetY = pin.rowTier === 0 ? '24' : pin.rowTier === 1 ? '39' : '53';
+            return (
+              <line
+                key={`sight-${pin.item.targetGirlId}`}
+                x1={userX}
+                y1="82"
+                x2={pin.pinX}
+                y2={targetY}
+                stroke={
+                  pNear
+                    ? pin.isActiveTarget
+                      ? '#5ECBC0'
+                      : '#5BAE84'
+                    : pin.isActiveTarget
+                      ? '#FBBF24'
+                      : 'rgba(251,191,36,0.55)'
+                }
+                strokeWidth={pin.isActiveTarget ? '1.9' : '1.25'}
+                strokeDasharray={pNear && pin.isActiveTarget ? undefined : '3 2.5'}
+              />
+            );
+          })}
         </svg>
 
-        {/* 絕對定位的女孩站位標籤 */}
-        {isMultiCanvas ? (
-          <>
-            {radarsList.map((item, idx) => {
-              const pal = RADAR_PALETTE[idx % RADAR_PALETTE.length];
-              const topRem = 0.4 + idx * 1.65;
-              return (
-                <button
-                  key={item.targetGirlId}
-                  type="button"
-                  onClick={() => setFocusedGirlId(item.targetGirlId)}
-                  className={`absolute -translate-x-1/2 flex items-center gap-1 rounded-full bg-[#111A2E]/95 px-2 py-0.5 text-[10px] font-black ${pal.text} ring-1 ${pal.ring} shadow-sm hover:scale-105 transition-transform`}
-                  style={{ left: `${item.after10.targetXPercent}%`, top: `${topRem}rem` }}
-                  title={`點擊聚焦 ${item.targetGirlName} 雙時段射線`}
-                >
-                  <span className={`h-2 w-2 rounded-full ${pal.bg}`} />
-                  <span>
-                    {item.preferenceOrder || idx + 1}推 {item.targetGirlName} · {item.after10.targetSeatLabel}
-                  </span>
-                  <span className="text-[9px] text-white/85">
-                    ({item.after10.offsetText})
-                  </span>
-                </button>
-              );
-            })}
-          </>
-        ) : (
-          <>
-            {/* 開局 0-10 分女孩站位標籤 */}
-            <div
-              className="absolute top-2.5 -translate-x-1/2 flex items-center gap-1 rounded-full bg-[#111A2E]/90 px-2 py-0.5 text-[10px] font-bold text-[#5ECBC0] ring-1 ring-[#5ECBC0]/70 shadow-xs"
-              style={{ left: `${initX}%` }}
-            >
-              <span className="h-2 w-2 rounded-full bg-[#5ECBC0] ring-2 ring-white/40" />
-              <span>0-10分: {activeSingleRadar.initial.targetSeatLabel}</span>
-              <span className="text-[9px] text-white/80">
-                ({activeSingleRadar.initial.offsetText})
-              </span>
-            </div>
+        {/* 左右方位浮水印 */}
+        <div className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 font-mono-num text-[9px] font-bold text-white/30 sm:text-[10px]">
+          ◀ 左手邊 (C24)
+        </div>
+        <div className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono-num text-[9px] font-bold text-white/30 sm:text-[10px]">
+          右手邊 (A1) ▶
+        </div>
 
-            {/* 破 10 分女孩站位標籤 */}
-            <div
-              className="absolute top-7 -translate-x-1/2 flex items-center gap-1 rounded-full bg-[#111A2E]/90 px-2 py-0.5 text-[10px] font-black text-[#FBBF24] ring-1.5 ring-[#F59E0B] shadow-sm"
-              style={{ left: `${afterX}%` }}
+        {/* 舞台上所有想看女孩之頭像 Pin（3 層防撞定位，點擊可切換聚焦） */}
+        {radarPins.map((pin) => {
+          const pNear = pin.phase.isWithin8Seats;
+          const diff = pin.phase.seatsToCoreCenter;
+          const topClass =
+            pin.rowTier === 0 ? 'top-[14%]' : pin.rowTier === 1 ? 'top-[31%]' : 'top-[48%]';
+          return (
+            <button
+              key={`radar-pin-${pin.item.targetGirlId}`}
+              type="button"
+              onClick={() => setFocusedGirlId(pin.item.targetGirlId)}
+              style={{ left: `${pin.pinX}%` }}
+              className={`absolute ${topClass} flex -translate-x-1/2 flex-col items-center transition-all duration-300 ${
+                pin.isActiveTarget ? 'z-30 scale-105' : 'z-20 opacity-95 hover:z-30 hover:scale-105'
+              }`}
+              title={`點擊聚焦 ${pin.order}推 ${pin.item.targetGirlName}（${pin.phase.offsetText}）`}
             >
-              <span className="h-2 w-2 rounded-full bg-[#F59E0B] ring-2 ring-white/60 animate-pulse" />
-              <span>破10分: {activeSingleRadar.after10.targetSeatLabel}</span>
-              <span className="text-[9px] text-white/90">
-                ({activeSingleRadar.after10.offsetText})
+              <div className="relative">
+                <img
+                  src={`./images/avatars/${pin.item.targetGirlId}.jpg`}
+                  alt={pin.item.targetGirlName}
+                  className={`h-8 w-8 rounded-full object-cover ring-2 sm:h-9 sm:w-9 ${
+                    pNear
+                      ? 'ring-[#5ECBC0] shadow-[0_0_12px_rgba(94,203,192,0.6)]'
+                      : 'ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
+                  }`}
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+                <span className="absolute -top-1 -right-2 rounded-full bg-[#212047] px-1 font-mono-num text-[8px] font-black text-[#7ADAD0] ring-1 ring-[#5ECBC0]">
+                  {pin.phase.zone}
+                  {pin.phase.girlCoreSeat}
+                </span>
+              </div>
+              <span
+                className={`mt-0.5 rounded-full px-1.5 py-0.2 font-mono-num text-[8px] font-extrabold whitespace-nowrap sm:text-[10px] ${
+                  pin.isActiveTarget
+                    ? pNear
+                      ? 'bg-[#5BAE84] text-white ring-1 ring-white'
+                      : 'bg-amber-400 text-[#212047] ring-1 ring-white'
+                    : pNear
+                      ? 'bg-[#212047]/95 text-[#7ADAD0] ring-1 ring-[#5ECBC0]'
+                      : 'bg-[#212047]/85 text-amber-300 ring-1 ring-amber-400/60'
+                }`}
+              >
+                <span className="sm:hidden">
+                  {pin.item.targetGirlName} {diff === 0 ? '0席' : `${diff}席`}
+                </span>
+                <span className="hidden sm:inline">
+                  {pin.order}推 {pin.item.targetGirlName} · {diff === 0 ? '0席' : `${diff}席`}
+                </span>
               </span>
-            </div>
-          </>
-        )}
+            </button>
+          );
+        })}
 
-        {/* 底部座位膠囊 */}
+        {/* 中央距離與 8 席射程狀態膠囊 */}
+        <div className="pointer-events-none absolute top-[67%] left-1/2 z-20 -translate-x-1/2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-black whitespace-nowrap shadow-md ring-1 ${
+              isNear
+                ? 'bg-[#181736]/90 text-[#5ECBC0] ring-[#5ECBC0]/60'
+                : 'bg-[#181736]/95 text-amber-300 ring-amber-400/70'
+            }`}
+          >
+            <span>{shortRelativeBadge}</span>
+            <span>·</span>
+            <span>{isNear ? '8 席黃金區好拍' : '逾 8 席偏遠視角'}</span>
+          </span>
+        </div>
+
+        {/* 底部觀眾座位膠囊 */}
         <div
-          className="absolute bottom-1 -translate-x-1/2 rounded-full bg-[#212047] px-3 py-0.5 text-[11px] font-black text-white ring-1 ring-[#5ECBC0] shadow-md"
-          style={{ left: `${seatX}%` }}
+          style={{ left: `${Math.max(16, Math.min(84, userX))}%` }}
+          className="absolute bottom-2 z-20 flex -translate-x-1/2 flex-col items-center transition-all duration-300"
         >
-          ▲ 你的座位：{radar.seatLabel}
+          <div className="rounded-full bg-white px-2.5 py-0.5 font-mono-num text-[10px] font-black text-[#212047] whitespace-nowrap shadow-md ring-2 ring-[#5ECBC0]">
+            ▲ 你：{seatShortLabel}（往前看）
+          </div>
         </div>
       </div>
 
-      {/* 所有推相對位置結構化明細表（多推時顯示，確保開局與破 10 分雙時段方位一覽無遺） */}
-      {hasMultipleTargets && (
-        <div className="border-t border-white/10 bg-[#151F36] px-3.5 py-2.5">
-          <div className="mb-1.5 text-[10px] font-bold text-white/65">
-            本局所有志願推相對位置明細（點擊可切換聚焦雷達）：
-          </div>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-            {radarsList.map((item, idx) => {
-              const pal = RADAR_PALETTE[idx % RADAR_PALETTE.length];
-              const isSelected = focusedGirlId === item.targetGirlId;
-              return (
-                <button
-                  key={item.targetGirlId}
-                  type="button"
-                  onClick={() =>
-                    setFocusedGirlId(isSelected ? 'ALL' : item.targetGirlId)
-                  }
-                  className={`flex flex-col gap-1 rounded-xl border p-2 text-left transition-all ${
-                    isSelected
-                      ? 'border-white/50 bg-white/15'
-                      : 'border-white/10 bg-[#0E1526]/70 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className={`h-2 w-2 rounded-full ${pal.bg}`} />
-                      <img
-                        src={`./images/avatars/${item.targetGirlId}.jpg`}
-                        alt={item.targetGirlName}
-                        className="h-5 w-5 rounded-full object-cover"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                      <span className={`text-xs font-black ${pal.text}`}>
-                        {item.preferenceOrder || idx + 1}推 {item.targetGirlName}
-                      </span>
-                    </div>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/80">
-                      2F {item.targetGirlZone} 區
-                    </span>
-                  </div>
-                  <div className="space-y-0.5 text-[10px]">
-                    <div className="flex items-center justify-between text-white/75">
-                      <span>開局 (0–10分)：</span>
-                      <span className="font-bold text-[#5ECBC0]">
-                        {item.initial.offsetText}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-white/90">
-                      <span>破 10 分主力：</span>
-                      <span className="font-black text-[#FBBF24]">
-                        {item.after10.offsetText}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 底部圖例說明列 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0E1526] px-3.5 py-1.5 text-[10px] text-white/60">
-        <div className="flex flex-wrap items-center gap-3">
-          {isMultiCanvas ? (
-            <>
-              <span className="flex items-center gap-1">
-                <span className="h-1.5 w-3 rounded-full bg-[#F59E0B]" />
-                <span>實線：破 10 分主力站位</span>
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="h-1.5 w-3 rounded-full bg-white/50 border border-dashed border-white/60" />
-                <span>淡虛線：0–10 分開局站位</span>
-              </span>
-            </>
+      {/* 5. 底部精簡資訊列 + 0–10 分 / 破 10 分一鍵切換 + 正前直視對象 */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          {isNear ? (
+            <span className="font-bold text-[#7ADAD0]">
+              ★ 距離 {seatsDiff} 席（8 席黃金正面拍攝射程內）
+            </span>
           ) : (
-            <>
-              <span className="flex items-center gap-1">
-                <span className="h-1.5 w-3 rounded-full bg-[#F59E0B]" />
-                <span>實線黃框：破 10 分決勝站位（主力時段）</span>
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="h-1.5 w-3 rounded-full bg-[#5ECBC0] border border-dashed border-white/60" />
-                <span>虛線綠框：0–10 分開局站位</span>
-              </span>
-            </>
+            <span className="font-bold text-amber-300">
+              ▲ 相距 {seatsDiff} 席（超過 8 席，視角偏斜）
+            </span>
           )}
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-xs bg-[#5ECBC0]/30" />
-            <span>扇形光錐：觀眾面向球場真實好拍視角</span>
+          <span className="hidden text-white/30 sm:inline">|</span>
+          <span className="text-white/75">
+            本座正前：
+            {scorePhase === 'initial'
+              ? frontGirlInit?.name || '無'
+              : frontGirlAfter10?.name || '無'}
           </span>
         </div>
-        <span className="text-[9px] text-white/40">
-          依看台座標視角精準對應
-        </span>
+
+        <button
+          type="button"
+          onClick={() => setScorePhase((p) => (p === 'initial' ? 'after10' : 'initial'))}
+          className="rounded-full bg-white/10 px-3 py-1 font-mono-num text-[11px] font-bold text-white/90 ring-1 ring-white/20 transition-colors hover:bg-white/20"
+        >
+          {scorePhase === 'initial' ? '切換看破 10 分後' : '切換看 0–10 分時'}：差{' '}
+          {otherPhase.seatsToCoreCenter} 席 ⇄
+        </button>
       </div>
     </div>
   );
@@ -418,6 +414,21 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(
     planResult.participants[0]?.id || ''
   );
+
+  // 全體總覽模式中已展開檢視「個人雷達」的卡片 Key（格式：`${setKey}_${participantId}`）
+  const [expandedGroupRadars, setExpandedGroupRadars] = useState<Record<string, boolean>>({});
+
+  const expandedMatchSets = useMemo(
+    () => expandMatchToFiveSets(planResult.match),
+    [planResult.match]
+  );
+
+  const toggleGroupRadar = (cardKey: string) => {
+    setExpandedGroupRadars((prev) => ({
+      ...prev,
+      [cardKey]: !prev[cardKey],
+    }));
+  };
 
   const [copyTextSuccess, setCopyTextSuccess] = useState(false);
   const [copyIndividualSuccess, setCopyIndividualSuccess] = useState(false);
@@ -738,24 +749,58 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                       </span>
                     </div>
 
-                    {/* 參與者分配名單 */}
+                    {/* 參與者分配名單（支援直接展開每人的第一視角個人雷達） */}
                     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                       {setRes.assignments.map((a) => {
                         const isMoved = a.needsMoveFromPrevSet;
+                        const radarCardKey = `${setRes.setKey}_${a.participantId}`;
+                        const isRadarExpanded = Boolean(expandedGroupRadars[radarCardKey]);
+                        const participantObj = planResult.participants.find(
+                          (p) => p.id === a.participantId
+                        );
+                        const expandedStation = expandedMatchSets.find(
+                          (s) => s.setKey === setRes.setKey
+                        );
+
+                        let cardPrimaryRadar: TargetGirlRadarPill | undefined = undefined;
+                        let cardAllRadars: TargetGirlRadarPill[] = [];
+                        if (isRadarExpanded && expandedStation && a.assignedSeat) {
+                          const orderedGirlIds = [...(participantObj?.targetGirlIds || [a.targetGirlId])];
+                          if (!orderedGirlIds.includes(a.targetGirlId)) {
+                            orderedGirlIds.push(a.targetGirlId);
+                          }
+                          orderedGirlIds.forEach((gId, gIdx) => {
+                            const r = computeTargetGirlRadar(a.assignedSeat, gId, expandedStation);
+                            if (r) {
+                              r.preferenceOrder = gIdx + 1;
+                              cardAllRadars.push(r);
+                            }
+                          });
+                          cardPrimaryRadar =
+                            cardAllRadars.find((r) => r.targetGirlId === a.targetGirlId) ||
+                            cardAllRadars[0];
+                        }
+
                         return (
                           <div
                             key={a.participantId}
                             className={`relative rounded-2xl border bg-white p-4 transition-all ${
+                              isRadarExpanded ? 'md:col-span-2 ring-2 ring-[#5ECBC0]/70' : ''
+                            } ${
                               isMoved
                                 ? 'border-amber-400/80 shadow-xs ring-1 ring-amber-300'
                                 : 'border-[#212047]/10'
                             }`}
                           >
-                            {isMoved && (
+                            {isMoved ? (
                               <div className="absolute top-3 right-3 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800 ring-1 ring-amber-300">
                                 需換位（由 {a.prevSeatLabel}）
                               </div>
-                            )}
+                            ) : a.isNoMoveLocked ? (
+                              <div className="absolute top-3 right-3 rounded-md bg-[#212047] px-2 py-0.5 text-[10px] font-black text-[#7ADAD0] ring-1 ring-[#5ECBC0]/60">
+                                鎖定不換位
+                              </div>
+                            ) : null}
 
                             <div className="flex items-center gap-3">
                               <img
@@ -824,7 +869,46 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                               <div className="rounded-lg bg-[#F4FAF8] p-1.5 text-[11px] text-[#212047]/80">
                                 {a.viewNote}
                               </div>
+
+                              {/* 個人雷達展開按鈕與快速前往個人攻略 */}
+                              {a.assignedSeat && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleGroupRadar(radarCardKey)}
+                                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-black transition-all ${
+                                      isRadarExpanded
+                                        ? 'bg-[#212047] text-[#7ADAD0]'
+                                        : 'bg-[#E6F5F1] text-[#212047] ring-1 ring-[#5BAE84]/40 hover:bg-[#5BAE84] hover:text-white'
+                                    }`}
+                                  >
+                                    <span>
+                                      {isRadarExpanded ? '收起本局個人雷達 ▴' : '展開本局個人雷達 ▾'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedParticipantId(a.participantId);
+                                      setViewMode('individual');
+                                    }}
+                                    className="text-[11px] font-bold text-[#3F8E67] underline hover:text-[#212047]"
+                                  >
+                                    檢視 {a.participantName} 全 5 局雷達攻略 →
+                                  </button>
+                                </div>
+                              )}
                             </div>
+
+                            {/* 展開後直接呈現與所有想看女孩相對位置的個人第一視角雷達 */}
+                            {isRadarExpanded && cardPrimaryRadar && (
+                              <VisualSeatRadarCard
+                                radar={cardPrimaryRadar}
+                                allRadars={cardAllRadars}
+                                frontGirlInit={a.frontGirlInit}
+                                frontGirlAfter10={a.frontGirlAfter10}
+                              />
+                            )}
                           </div>
                         );
                       })}
@@ -1020,10 +1104,15 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                         </div>
 
                         {/* 換位狀態醒目標籤 */}
-                        <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {step.isNoMoveLocked && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#212047] px-2.5 py-1 font-mono-num text-[11px] font-black text-[#7ADAD0] ring-1 ring-[#5ECBC0]/60">
+                              <span>鎖定不換位（個人特殊選項）</span>
+                            </span>
+                          )}
                           {isMoved ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 font-mono-num text-xs font-black text-amber-900 ring-1 ring-amber-400">
-                              <span>⚠️ 局間請起身換位</span>
+                              <span>局間請起身換位</span>
                               <span className="text-amber-700">（由 {step.prevSeatLabel} 移入）</span>
                             </span>
                           ) : (

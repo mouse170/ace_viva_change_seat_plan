@@ -592,9 +592,13 @@ export async function renderIndividualPlanCard(
       ctx.font = 'bold 15px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('✓ 局間續留本座', actionBoxX + 120, cardY + 36);
+      ctx.fillText(step.isNoMoveLocked ? '✓ 鎖定不換位' : '✓ 局間續留本座', actionBoxX + 120, cardY + 36);
       ctx.font = '500 12px "Noto Sans TC", sans-serif';
-      ctx.fillText('無須起身更換看台席位', actionBoxX + 120, cardY + 54);
+      ctx.fillText(
+        step.isNoMoveLocked ? '依個人特殊選項維持原座' : '無須起身更換看台席位',
+        actionBoxX + 120,
+        cardY + 54
+      );
     }
     ctx.restore();
 
@@ -655,30 +659,44 @@ export async function renderIndividualPlanCard(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7DD3FC';
-      ctx.fillText('◀ 2F C 區', barX + colW / 2, barY + 10);
+      ctx.fillText('◀ 2F C 區 (24→1)', barX + colW / 2, barY + 10);
       ctx.fillStyle = '#6EE7B7';
-      ctx.fillText('2F B 區', barX + colW * 1.5, barY + 10);
+      ctx.fillText('2F B 區 (24→1)', barX + colW * 1.5, barY + 10);
       ctx.fillStyle = '#FCD34D';
-      ctx.fillText('2F A 區 ▶', barX + colW * 2.5, barY + 10);
+      ctx.fillText('2F A 區 (24→1) ▶', barX + colW * 2.5, barY + 10);
 
-      // 雷達畫布座標參數
-      const padX = 28;
+      // 雷達畫布座標參數（100% 對齊 74.4 物理座標與 1.2 席樓梯間隔）
+      const padX = 10;
       const plotW = barW - padX * 2;
       const toCanvasX = (pct: number) => barX + padX + (pct / 100) * plotW;
 
       const seatCanvasX = toCanvasX(primaryRadar.initial.seatXPercent);
       const seatCanvasY = barY + barH - 18;
+      const fovLeftCanvasX = toCanvasX(primaryRadar.after10.fovLeftXPercent);
+      const fovRightCanvasX = toCanvasX(primaryRadar.after10.fovRightXPercent);
 
-      // 視線好拍扇形光錐
-      const coneHalfW = (16 / 100) * plotW;
+      // 區間樓梯分隔虛線（C | B 與 B | A）
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(barX + colW, barY + 20);
+      ctx.lineTo(barX + colW, barY + barH - 6);
+      ctx.moveTo(barX + colW * 2, barY + 20);
+      ctx.lineTo(barX + colW * 2, barY + barH - 6);
+      ctx.stroke();
+      ctx.restore();
+
+      // ±8 席黃金好拍扇形光錐
       const coneGrad = ctx.createLinearGradient(0, seatCanvasY, 0, barY + 22);
-      coneGrad.addColorStop(0, 'rgba(94, 203, 192, 0.25)');
+      coneGrad.addColorStop(0, 'rgba(94, 203, 192, 0.28)');
       coneGrad.addColorStop(1, 'rgba(94, 203, 192, 0.03)');
       ctx.fillStyle = coneGrad;
       ctx.beginPath();
       ctx.moveTo(seatCanvasX, seatCanvasY);
-      ctx.lineTo(Math.max(barX + 6, seatCanvasX - coneHalfW), barY + 22);
-      ctx.lineTo(Math.min(barX + barW - 6, seatCanvasX + coneHalfW), barY + 22);
+      ctx.lineTo(Math.max(barX + 6, fovLeftCanvasX), barY + 22);
+      ctx.lineTo(Math.min(barX + barW - 6, fovRightCanvasX), barY + 22);
       ctx.closePath();
       ctx.fill();
 
