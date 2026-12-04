@@ -21,7 +21,8 @@ const VisualSeatRadarCard: React.FC<{
   allRadars?: TargetGirlRadarPill[];
   frontGirlInit: AceVivaMember | null;
   frontGirlAfter10: AceVivaMember | null;
-}> = ({ radar, allRadars, frontGirlInit, frontGirlAfter10 }) => {
+  isFallbackFrontRadar?: boolean;
+}> = ({ radar, allRadars, frontGirlInit, frontGirlAfter10, isFallbackFrontRadar }) => {
   const radarsList = allRadars && allRadars.length > 0 ? allRadars : [radar];
   const [scorePhase, setScorePhase] = useState<'after10' | 'initial'>('after10');
   const [focusedGirlId, setFocusedGirlId] = useState<string>(radar.targetGirlId);
@@ -90,6 +91,12 @@ const VisualSeatRadarCard: React.FC<{
 
   return (
     <div className="mt-3 rounded-2xl border border-[#5ECBC0]/40 bg-[#181736] p-3 text-white shadow-inner sm:p-4">
+      {isFallbackFrontRadar && (
+        <div className="mb-2 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/50">
+          原志願女孩本場未出席，以下改以本座正前方直視女孩呈現看台視角雷達
+        </div>
+      )}
+
       {/* 1. 頂部精簡狀態列：你(座位) → ★目標推(站位區間) + 相對席位徽章 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -380,6 +387,48 @@ const VisualSeatRadarCard: React.FC<{
           {scorePhase === 'initial' ? '切換看破 10 分後' : '切換看 0–10 分時'}：差{' '}
           {otherPhase.seatsToCoreCenter} 席 ⇄
         </button>
+      </div>
+
+      {/* 6. 雙時段相對位置距離速覽卡（開局與破 10 分同框對照，一眼掌握距離自己多遠） */}
+      <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-white/10 pt-2.5 sm:grid-cols-3">
+        {radarsList.map((item, idx) => {
+          const isFocused = item.targetGirlId === activeRadar.targetGirlId;
+          return (
+            <button
+              key={`dist-card-${item.targetGirlId}`}
+              type="button"
+              onClick={() => setFocusedGirlId(item.targetGirlId)}
+              className={`flex flex-col gap-1 rounded-xl border p-2 text-left transition-all ${
+                isFocused
+                  ? 'border-[#5ECBC0] bg-white/12'
+                  : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-xs font-black text-white">
+                  {isFallbackFrontRadar ? '正前' : `${item.preferenceOrder || idx + 1}推`}{' '}
+                  {item.targetGirlName}
+                </span>
+                <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[#7ADAD0]">
+                  {item.after10.zone}
+                  {item.after10.girlCoreSeat}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-white/65">開局 0–10 分：</span>
+                <span className="font-mono-num font-bold text-[#5ECBC0]">
+                  {item.initial.offsetText}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-white/80">破 10 分主力：</span>
+                <span className="font-mono-num font-black text-[#FBBF24]">
+                  {item.after10.offsetText}
+                </span>
+              </div>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -764,6 +813,7 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
 
                         let cardPrimaryRadar: TargetGirlRadarPill | undefined = undefined;
                         let cardAllRadars: TargetGirlRadarPill[] = [];
+                        let cardIsFallbackRadar = false;
                         if (isRadarExpanded && expandedStation && a.assignedSeat) {
                           const orderedGirlIds = [...(participantObj?.targetGirlIds || [a.targetGirlId])];
                           if (!orderedGirlIds.includes(a.targetGirlId)) {
@@ -776,6 +826,23 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                               cardAllRadars.push(r);
                             }
                           });
+                          if (cardAllRadars.length === 0) {
+                            const fallbackIds = Array.from(
+                              new Set(
+                                [a.frontGirlAfter10?.id, a.frontGirlInit?.id].filter(
+                                  (id): id is string => Boolean(id)
+                                )
+                              )
+                            );
+                            fallbackIds.forEach((gId, gIdx) => {
+                              const r = computeTargetGirlRadar(a.assignedSeat, gId, expandedStation);
+                              if (r) {
+                                r.preferenceOrder = gIdx + 1;
+                                cardAllRadars.push(r);
+                              }
+                            });
+                            cardIsFallbackRadar = cardAllRadars.length > 0;
+                          }
                           cardPrimaryRadar =
                             cardAllRadars.find((r) => r.targetGirlId === a.targetGirlId) ||
                             cardAllRadars[0];
@@ -907,6 +974,7 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                                 allRadars={cardAllRadars}
                                 frontGirlInit={a.frontGirlInit}
                                 frontGirlAfter10={a.frontGirlAfter10}
+                                isFallbackFrontRadar={cardIsFallbackRadar}
                               />
                             )}
                           </div>
@@ -1220,6 +1288,7 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                           allRadars={step.allTargetGirlRadars}
                           frontGirlInit={step.frontGirlInit}
                           frontGirlAfter10={step.frontGirlAfter10}
+                          isFallbackFrontRadar={step.isFallbackFrontRadar}
                         />
                       )}
                     </div>

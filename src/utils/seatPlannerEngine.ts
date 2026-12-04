@@ -354,6 +354,7 @@ export interface IndividualItineraryStep {
   goldenPeriodText?: string;
   comboBadge?: string;
   isNoMoveLocked?: boolean;
+  isFallbackFrontRadar?: boolean; // 當志願女孩本場皆未出席時，改以本座正前直視女孩呈現雷達
 }
 
 export interface IndividualPlanItinerary {
@@ -2061,7 +2062,7 @@ export function getIndividualPlanItinerary(
       }
 
       const expandedStation = expandedSets.find((s) => s.setKey === setRes.setKey);
-      const targetGirlRadar = expandedStation && assignment.assignedSeat
+      let targetGirlRadar = expandedStation && assignment.assignedSeat
         ? computeTargetGirlRadar(assignment.assignedSeat, assignment.targetGirlId, expandedStation)
         : undefined;
       if (targetGirlRadar) {
@@ -2070,6 +2071,7 @@ export function getIndividualPlanItinerary(
 
       // 計算本局所有本場出席之志願推相對位置雷達
       const allTargetGirlRadars: TargetGirlRadarPill[] = [];
+      let isFallbackFrontRadar = false;
       if (expandedStation && assignment.assignedSeat) {
         const orderedGirlIds = [...userGirls];
         if (!orderedGirlIds.includes(assignment.targetGirlId)) {
@@ -2082,6 +2084,30 @@ export function getIndividualPlanItinerary(
             allTargetGirlRadars.push(r);
           }
         });
+
+        // 若志願女孩本場皆未出席，自動改以「本座正前方直視女孩（破10分／開局）」建立替代視角雷達，避免雷達區塊空白
+        if (allTargetGirlRadars.length === 0) {
+          const fallbackIds = Array.from(
+            new Set(
+              [assignment.frontGirlAfter10?.id, assignment.frontGirlInit?.id].filter(
+                (id): id is string => Boolean(id)
+              )
+            )
+          );
+          fallbackIds.forEach((gId, idx) => {
+            const r = computeTargetGirlRadar(assignment.assignedSeat, gId, expandedStation);
+            if (r) {
+              r.preferenceOrder = idx + 1;
+              allTargetGirlRadars.push(r);
+            }
+          });
+          if (allTargetGirlRadars.length > 0) {
+            targetGirlRadar = allTargetGirlRadars[0];
+            isFallbackFrontRadar = true;
+          }
+        } else if (!targetGirlRadar) {
+          targetGirlRadar = allTargetGirlRadars[0];
+        }
       }
 
       steps.push({
@@ -2112,6 +2138,7 @@ export function getIndividualPlanItinerary(
         goldenPeriodText: assignment.goldenPeriodText,
         comboBadge: assignment.comboBadge,
         isNoMoveLocked: assignment.isNoMoveLocked,
+        isFallbackFrontRadar,
       });
     }
   }

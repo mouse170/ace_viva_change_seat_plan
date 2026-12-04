@@ -424,7 +424,7 @@ export async function renderIndividualPlanCard(
 
   const cardWidth = 840;
   const headerHeight = 240;
-  const stepCardHeight = 272;
+  const stepCardHeight = 348;
   const numSteps = itinerary.steps.length;
   const stepsTotalHeight = numSteps * (stepCardHeight + 16);
   const footerHeight = 140;
@@ -602,38 +602,45 @@ export async function renderIndividualPlanCard(
     }
     ctx.restore();
 
-    // (E) 下半部正對女孩（雙時段）與精簡面向球場雷達視角圖
+    // (E) 下半部正對女孩（雙時段）與高可讀性面向球場雷達視角圖
     ctx.save();
     const bottomInfoY = cardY + 84;
-    const bottomInfoH = 172;
-    drawRoundedRect(ctx, 60, bottomInfoY, cardW - 40, bottomInfoH, 12, 'rgba(17, 26, 46, 0.85)', 'rgba(94, 203, 192, 0.3)', 1);
+    const bottomInfoH = 248;
+    drawRoundedRect(ctx, 60, bottomInfoY, cardW - 40, bottomInfoH, 14, 'rgba(17, 26, 46, 0.92)', 'rgba(94, 203, 192, 0.35)', 1.2);
 
-    // 雙時段正前方直視
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+    // 雙時段正前方直視（放大字體與頭像至清晰易讀）
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('正前直視：', 75, bottomInfoY + 20);
+    ctx.fillText('正前直視：', 76, bottomInfoY + 22);
 
-    let curPillX = 145;
+    let curPillX = 152;
     if (step.frontGirlInit) {
       const fInitImg = imageCache.get(`./images/avatars/${step.frontGirlInit.id}.jpg`) || null;
-      drawCircularAvatar(ctx, fInitImg, step.frontGirlInit.name, curPillX + 11, bottomInfoY + 20, 11, '#5ECBC0', 1.5);
+      drawCircularAvatar(ctx, fInitImg, step.frontGirlInit.name, curPillX + 12, bottomInfoY + 22, 12, '#5ECBC0', 1.8);
       ctx.fillStyle = '#5ECBC0';
-      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
-      ctx.fillText(`0-10分 ${step.frontGirlInit.name}`, curPillX + 27, bottomInfoY + 20);
-      curPillX += 135;
+      ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+      ctx.fillText(`0-10分 ${step.frontGirlInit.name}`, curPillX + 30, bottomInfoY + 22);
+      curPillX += 155;
     }
 
     if (step.frontGirlAfter10) {
       const fAfterImg = imageCache.get(`./images/avatars/${step.frontGirlAfter10.id}.jpg`) || null;
-      drawCircularAvatar(ctx, fAfterImg, step.frontGirlAfter10.name, curPillX + 11, bottomInfoY + 20, 11, '#F59E0B', 1.5);
+      drawCircularAvatar(ctx, fAfterImg, step.frontGirlAfter10.name, curPillX + 12, bottomInfoY + 22, 12, '#F59E0B', 1.8);
       ctx.fillStyle = '#FBBF24';
-      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
-      ctx.fillText(`破10分 ${step.frontGirlAfter10.name}`, curPillX + 27, bottomInfoY + 20);
+      ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+      ctx.fillText(`破10分 ${step.frontGirlAfter10.name}`, curPillX + 30, bottomInfoY + 22);
     }
 
-    // 視覺化精簡雷達視角圖（支援所有推同時呈現）
+    if (step.isFallbackFrontRadar) {
+      ctx.fillStyle = '#FCD34D';
+      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('原志願未出席 · 顯示正前女孩雷達', cardW + 8, bottomInfoY + 22);
+    }
+
+    // 視覺化高可讀雷達視角圖（支援所有推或未出席時的正前女孩呈現）
     const radarsList =
       step.allTargetGirlRadars && step.allTargetGirlRadars.length > 0
         ? step.allTargetGirlRadars
@@ -644,75 +651,86 @@ export async function renderIndividualPlanCard(
     if (radarsList.length > 0) {
       const primaryRadar = radarsList[0];
       const barX = 72;
-      const barY = bottomInfoY + 38;
+      const barY = bottomInfoY + 42;
       const barW = cardW - 64;
-      const barH = 124;
-      drawRoundedRect(ctx, barX, barY, barW, barH, 10, 'rgba(11, 17, 32, 0.96)', 'rgba(255, 255, 255, 0.12)', 1);
+      const barH = 152;
+      drawRoundedRect(ctx, barX, barY, barW, barH, 10, 'rgba(11, 17, 32, 0.96)', 'rgba(255, 255, 255, 0.14)', 1);
 
-      // 看台面向球場三區極簡橫樑
+      // 看台面向球場三區橫樑（放大字體至 12px）
       const colW = barW / 3;
-      drawRoundedRect(ctx, barX, barY, colW, 20, 6, 'rgba(56, 189, 248, 0.14)', undefined, 0);
-      drawRoundedRect(ctx, barX + colW, barY, colW, 20, 6, 'rgba(52, 211, 153, 0.14)', undefined, 0);
-      drawRoundedRect(ctx, barX + colW * 2, barY, colW, 20, 6, 'rgba(251, 191, 36, 0.14)', undefined, 0);
+      drawRoundedRect(ctx, barX, barY, colW, 24, 6, 'rgba(56, 189, 248, 0.15)', undefined, 0);
+      drawRoundedRect(ctx, barX + colW, barY, colW, 24, 6, 'rgba(52, 211, 153, 0.15)', undefined, 0);
+      drawRoundedRect(ctx, barX + colW * 2, barY, colW, 24, 6, 'rgba(251, 191, 36, 0.15)', undefined, 0);
 
-      ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
+      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7DD3FC';
-      ctx.fillText('◀ 2F C 區 (24→1)', barX + colW / 2, barY + 10);
+      ctx.fillText('◀ 左手邊 2F C 區 (24→1)', barX + colW / 2, barY + 12);
       ctx.fillStyle = '#6EE7B7';
-      ctx.fillText('2F B 區 (24→1)', barX + colW * 1.5, barY + 10);
+      ctx.fillText('正中央 2F B 區 (24→1)', barX + colW * 1.5, barY + 12);
       ctx.fillStyle = '#FCD34D';
-      ctx.fillText('2F A 區 (24→1) ▶', barX + colW * 2.5, barY + 10);
+      ctx.fillText('右手邊 2F A 區 (24→1) ▶', barX + colW * 2.5, barY + 12);
 
       // 雷達畫布座標參數（100% 對齊 74.4 物理座標與 1.2 席樓梯間隔）
-      const padX = 10;
+      const padX = 14;
       const plotW = barW - padX * 2;
       const toCanvasX = (pct: number) => barX + padX + (pct / 100) * plotW;
 
       const seatCanvasX = toCanvasX(primaryRadar.initial.seatXPercent);
-      const seatCanvasY = barY + barH - 18;
+      const seatCanvasY = barY + barH - 22;
       const fovLeftCanvasX = toCanvasX(primaryRadar.after10.fovLeftXPercent);
       const fovRightCanvasX = toCanvasX(primaryRadar.after10.fovRightXPercent);
 
       // 區間樓梯分隔虛線（C | B 與 B | A）
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(barX + colW, barY + 20);
+      ctx.moveTo(barX + colW, barY + 24);
       ctx.lineTo(barX + colW, barY + barH - 6);
-      ctx.moveTo(barX + colW * 2, barY + 20);
+      ctx.moveTo(barX + colW * 2, barY + 24);
       ctx.lineTo(barX + colW * 2, barY + barH - 6);
       ctx.stroke();
       ctx.restore();
 
       // ±8 席黃金好拍扇形光錐
-      const coneGrad = ctx.createLinearGradient(0, seatCanvasY, 0, barY + 22);
-      coneGrad.addColorStop(0, 'rgba(94, 203, 192, 0.28)');
-      coneGrad.addColorStop(1, 'rgba(94, 203, 192, 0.03)');
+      const coneGrad = ctx.createLinearGradient(0, seatCanvasY, 0, barY + 26);
+      coneGrad.addColorStop(0, 'rgba(94, 203, 192, 0.30)');
+      coneGrad.addColorStop(1, 'rgba(94, 203, 192, 0.04)');
       ctx.fillStyle = coneGrad;
       ctx.beginPath();
       ctx.moveTo(seatCanvasX, seatCanvasY);
-      ctx.lineTo(Math.max(barX + 6, fovLeftCanvasX), barY + 22);
-      ctx.lineTo(Math.min(barX + barW - 6, fovRightCanvasX), barY + 22);
+      ctx.lineTo(Math.max(barX + 6, fovLeftCanvasX), barY + 26);
+      ctx.lineTo(Math.min(barX + barW - 6, fovRightCanvasX), barY + 26);
       ctx.closePath();
       ctx.fill();
 
-      // 繪製所有推的射線與精簡頭像節點
+      // 繪製所有推的射線與放大版頭像 + 距離膠囊（含防撞 2 層錯開）
       const palette = ['#F59E0B', '#F472B6', '#38BDF8', '#A78BFA'];
-      radarsList.forEach((r, idx) => {
-        const color = palette[idx % palette.length];
+      const sortedRadars = radarsList
+        .map((r, origIdx) => ({ r, origIdx, x: toCanvasX(r.after10.targetXPercent) }))
+        .sort((a, b) => a.x - b.x);
+      const lastTierX = [-999, -999];
+
+      sortedRadars.forEach(({ r, origIdx, x: afterX }) => {
+        const color = palette[origIdx % palette.length];
         const initX = toCanvasX(r.initial.targetXPercent);
-        const afterX = toCanvasX(r.after10.targetXPercent);
-        const targetY = barY + 38 + (idx % 2) * 18;
+        let tier = 0;
+        if (afterX - lastTierX[0] < 135 && afterX - lastTierX[1] >= 135) {
+          tier = 1;
+        } else if (afterX - lastTierX[0] < 135) {
+          tier = lastTierX[0] <= lastTierX[1] ? 0 : 1;
+        }
+        lastTierX[tier] = afterX;
+        const targetY = barY + 46 + tier * 36;
 
         // 開局虛線射線 + 小圓點
         ctx.save();
         ctx.strokeStyle = color;
         ctx.globalAlpha = 0.45;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.4;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(seatCanvasX, seatCanvasY);
@@ -721,55 +739,83 @@ export async function renderIndividualPlanCard(
         ctx.setLineDash([]);
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(initX, targetY, 3, 0, Math.PI * 2);
+        ctx.arc(initX, targetY, 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
         // 破 10 分主力實線射線
         ctx.save();
         ctx.strokeStyle = color;
-        ctx.lineWidth = idx === 0 ? 2.4 : 1.8;
+        ctx.lineWidth = origIdx === 0 ? 2.6 : 2.0;
         ctx.beginPath();
         ctx.moveTo(seatCanvasX, seatCanvasY);
         ctx.lineTo(afterX, targetY);
         ctx.stroke();
         ctx.restore();
 
-        // 破 10 分女孩精簡頭像 + 志願簡稱
+        // 破 10 分女孩放大圓形頭像（r=15）
         const gImg = imageCache.get(`./images/avatars/${r.targetGirlId}.jpg`) || null;
-        drawCircularAvatar(ctx, gImg, r.targetGirlName, afterX, targetY, 11, color, 2);
+        drawCircularAvatar(ctx, gImg, r.targetGirlName, afterX, targetY, 15, color, 2.2);
 
-        const labelText = `${r.preferenceOrder || idx + 1}推${r.targetGirlName}`;
-        ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
-        const labelW = Math.max(46, ctx.measureText(labelText).width + 10);
-        const labelX = Math.max(barX + 4, Math.min(barX + barW - labelW - 4, afterX - labelW / 2));
-        const labelY = targetY + 13;
-        drawRoundedRect(ctx, labelX, labelY, labelW, 15, 7, 'rgba(14, 21, 38, 0.92)', color, 1);
+        // 清楚標示「女孩名 + 距離自己幾席」之放大膠囊（12px black）
+        const diff = r.after10.seatsToCoreCenter;
+        const off = r.after10.signedSeatOffset;
+        const shortDist =
+          off === 0
+            ? '▲0席'
+            : off < 0
+              ? `◀左${diff}席`
+              : `右${diff}席▶`;
+        const prefix = step.isFallbackFrontRadar ? '' : `${r.preferenceOrder || origIdx + 1}推`;
+        const labelText = `${prefix}${r.targetGirlName} ${shortDist}`;
+        ctx.font = '900 12px "Noto Sans TC", sans-serif';
+        const labelW = Math.max(88, ctx.measureText(labelText).width + 14);
+        const labelX = Math.max(barX + 6, Math.min(barX + barW - labelW - 6, afterX - labelW / 2));
+        const labelY = targetY + 17;
+        drawRoundedRect(ctx, labelX, labelY, labelW, 19, 9, 'rgba(14, 21, 38, 0.96)', color, 1.2);
         ctx.fillStyle = color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(labelText, labelX + labelW / 2, labelY + 7.5);
+        ctx.fillText(labelText, labelX + labelW / 2, labelY + 9.5);
       });
 
-      // 底部座位圓點與精簡座標膠囊
+      // 底部觀眾座位圓點與放大座標膠囊
       ctx.fillStyle = '#5ECBC0';
       ctx.beginPath();
-      ctx.arc(seatCanvasX, seatCanvasY, 4.5, 0, Math.PI * 2);
+      ctx.arc(seatCanvasX, seatCanvasY, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(seatCanvasX, seatCanvasY, 2, 0, Math.PI * 2);
+      ctx.arc(seatCanvasX, seatCanvasY, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      const seatTag = `▲ ${primaryRadar.seatLabel}`;
-      ctx.font = '900 10px "Noto Sans TC", sans-serif';
-      const seatTagW = Math.max(66, ctx.measureText(seatTag).width + 14);
+      const seatTag = `▲ 你：${primaryRadar.seatLabel.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '')}`;
+      ctx.font = '900 12px "Noto Sans TC", sans-serif';
+      const seatTagW = Math.max(84, ctx.measureText(seatTag).width + 18);
       const seatTagX = Math.max(barX + 6, Math.min(barX + barW - seatTagW - 6, seatCanvasX - seatTagW / 2));
-      drawRoundedRect(ctx, seatTagX, seatCanvasY + 5, seatTagW, 16, 8, '#212047', '#5ECBC0', 1);
+      drawRoundedRect(ctx, seatTagX, seatCanvasY + 4, seatTagW, 18, 9, '#212047', '#5ECBC0', 1.4);
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(seatTag, seatTagX + seatTagW / 2, seatCanvasY + 13);
+
+      // 下方相對距離速覽列（13px bold，一眼看清距離自己多遠）
+      const summaryY = barY + barH + 18;
+      const summaryParts = radarsList.slice(0, 3).map((r, idx) => {
+        const prefix = step.isFallbackFrontRadar ? '正前' : `${r.preferenceOrder || idx + 1}推`;
+        const aOff = r.after10.signedSeatOffset;
+        const aText =
+          aOff === 0 ? '正前0席' : aOff < 0 ? `左前${Math.abs(aOff)}席` : `右前${aOff}席`;
+        const iOff = r.initial.signedSeatOffset;
+        const iText =
+          iOff === 0 ? '正前0席' : iOff < 0 ? `左前${Math.abs(iOff)}席` : `右前${iOff}席`;
+        return `${prefix}${r.targetGirlName}：破10分${aText}／開局${iText}`;
+      });
+      ctx.fillStyle = '#E2F8F5';
+      ctx.font = 'bold 12.5px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(summaryParts.join('  |  '), barX + 4, summaryY, barW - 8);
     }
     ctx.restore();
 
