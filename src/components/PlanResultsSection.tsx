@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  type ExpandedSetStation,
   type FullMatchPlanResult,
   type PlanSetKey,
+  type SetPlanResult,
   type SolverStrategy,
   type TargetGirlRadarPill,
   STRATEGY_CONFIGS,
@@ -11,7 +13,265 @@ import {
   getIndividualPlanItinerary,
   formatIndividualPlanText,
 } from '../utils/seatPlannerEngine';
+import { MAX_PHYSICAL_SEAT_COORD, toPhysicalSeatCoord } from '../data/schedule';
 import { type AceVivaMember } from '../data/members';
+
+/**
+ * 全體換位總覽：單局 2F 全場座位與「誰看誰」圖說地圖
+ * 精簡呈現「哪位朋友坐在哪個位置 → 看哪位女孩」，完全對齊 24 席 + 1.2 席樓梯物理座標
+ */
+const GroupSetVisualMap: React.FC<{
+  setRes: SetPlanResult;
+  station?: ExpandedSetStation;
+}> = ({ setRes, station }) => {
+  const [phase, setPhase] = useState<'after10' | 'initial'>('after10');
+
+  if (!station) return null;
+
+  const assignedItems = setRes.assignments.filter((a) => a.assignedSeat !== null);
+  if (assignedItems.length === 0) return null;
+
+  // 1. 計算每位朋友的座位 X 座標與對應觀看的女孩（主推優先，未出席則以本座正前女孩代替）
+  const rawSeatNodes = assignedItems
+    .map((a) => {
+      const seat = a.assignedSeat!;
+      const rawSeatX = (toPhysicalSeatCoord(seat.zone, seat.seat) / MAX_PHYSICAL_SEAT_COORD) * 100;
+      const seatX = Math.max(7, Math.min(93, rawSeatX));
+      const seatShort = seat.label.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '');
+
+      const primaryRadar = computeTargetGirlRadar(seat, a.targetGirlId, station);
+      const fallbackGirl = phase === 'initial' ? a.frontGirlInit : a.frontGirlAfter10;
+
+      let girl: AceVivaMember | null = null;
+      let girlX = seatX;
+      let isWithin8 = false;
+      let isFallback = false;
+
+      if (primaryRadar) {
+        const phaseData = phase === 'initial' ? primaryRadar.initial : primaryRadar.after10;
+        girl = a.targetGirl;
+        girlX = Math.max(8, Math.min(92, phaseData.targetXPercent));
+        isWithin8 = phaseData.isWithin8Seats;
+      } else if (fallbackGirl) {
+        const fbRadar = computeTargetGirlRadar(seat, fallbackGirl.id, station);
+        girl = fallbackGirl;
+        if (fbRadar) {
+          const fbPhase = phase === 'initial' ? fbRadar.initial : fbRadar.after10;
+          girlX = Math.max(8, Math.min(92, fbPhase.targetXPercent));
+        }
+        isFallback = true;
+      }
+
+      return {
+        assignment: a,
+        seatX,
+        seatShort,
+        girl,
+        girlX,
+        isWithin8,
+        isFallback,
+      };
+    })
+    .sort((x, y) => x.seatX - y.seatX);
+
+  // 2. 下排朋友座位膠囊 2 層防撞
+  const lastSeatXByTier: [number, number] = [-100, -100];
+  const seatNodes = rawSeatNodes.map((node) => {
+    let tier: 0 | 1 = 0;
+    if (node.seatX - lastSeatXByTier[0] < 16) {
+      tier = lastSeatXByTier[1] < lastSeatXByTier[0] ? 1 : 0;
+    }
+    lastSeatXByTier[tier] = node.seatX;
+    return { ...node, seatTier: tier };
+  });
+
+  // 3. 上排被看女孩去重與 2 層防撞
+  const girlMap = new Map<
+    string,
+    { girl: AceVivaMember; girlX: number; hasGoldenViewer: boolean; isFallbackOnly: boolean }
+  >();
+  seatNodes.forEach((n) => {
+    if (!n.girl) return;
+    const existing = girlMap.get(n.girl.id);
+    if (!existing) {
+      girlMap.set(n.girl.id, {
+        girl: n.girl,
+        girlX: n.girlX,
+        hasGoldenViewer: n.isWithin8,
+        isFallbackOnly: n.isFallback,
+      });
+    } else {
+      existing.hasGoldenViewer = existing.hasGoldenViewer || n.isWithin8;
+      existing.isFallbackOnly = existing.isFallbackOnly && n.isFallback;
+    }
+  });
+
+  const sortedGirls = Array.from(girlMap.values()).sort((a, b) => a.girlX - b.girlX);
+  const lastGirlXByTier: [number, number] = [-100, -100];
+  const girlNodes = sortedGirls.map((g) => {
+    let tier: 0 | 1 = 0;
+    if (g.girlX - lastGirlXByTier[0] < 14) {
+      tier = lastGirlXByTier[1] < lastGirlXByTier[0] ? 1 : 0;
+    }
+    lastGirlXByTier[tier] = g.girlX;
+    return { ...g, girlTier: tier };
+  });
+
+  const girlTierById = new Map(girlNodes.map((g) => [g.girl.id, g.girlTier]));
+
+  return (
+    <div className="mt-3 rounded-2xl bg-[#11152A] p-3 text-white shadow-inner ring-1 ring-[#5ECBC0]/20 sm:p-3.5">
+      {/* 單行控制列：極簡圖例 + 時段切換 */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold text-white/75">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-0.5 w-3.5 rounded bg-[#5ECBC0]" />
+            <span>8 席黃金區</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-0.5 w-3.5 border-t border-dashed border-[#E2B855]" />
+            <span>目標視角</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-amber-400" />
+            <span>本局換位</span>
+          </span>
+        </div>
+
+        <div className="inline-flex shrink-0 rounded-full bg-white/10 p-0.5 text-[10px] font-black">
+          <button
+            type="button"
+            onClick={() => setPhase('after10')}
+            className={`rounded-full px-2.5 py-0.5 transition-all ${
+              phase === 'after10'
+                ? 'bg-[#5ECBC0] text-[#11152A] shadow-xs'
+                : 'text-white/70 hover:text-white'
+            }`}
+          >
+            破 10 分
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhase('initial')}
+            className={`rounded-full px-2.5 py-0.5 transition-all ${
+              phase === 'initial'
+                ? 'bg-[#E2B855] text-[#11152A] shadow-xs'
+                : 'text-white/70 hover:text-white'
+            }`}
+          >
+            0–10 分
+          </button>
+        </div>
+      </div>
+
+      {/* 三區標示列 */}
+      <div className="mb-1.5 grid grid-cols-3 gap-1 text-center text-[10px] font-black text-white/60">
+        <div className="rounded bg-white/5 py-0.5">C 區 (24→1)</div>
+        <div className="rounded bg-white/5 py-0.5">B 區 (24→1)</div>
+        <div className="rounded bg-white/5 py-0.5">A 區 (24→1)</div>
+      </div>
+
+      {/* 全場視覺圖說畫布 */}
+      <div className="relative h-44 w-full overflow-hidden rounded-xl border border-white/10 bg-[#0A0E1E]">
+        {/* 區隔線（1.2 席樓梯位置） */}
+        <div className="pointer-events-none absolute top-0 bottom-0 left-[33.1%] border-l border-dashed border-white/15" />
+        <div className="pointer-events-none absolute top-0 bottom-0 left-[66.9%] border-l border-dashed border-white/15" />
+
+        {/* 視線連線 SVG */}
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+        >
+          {seatNodes.map((n) => {
+            if (!n.girl) return null;
+            const gTier = girlTierById.get(n.girl.id) ?? 0;
+            const targetY = gTier === 0 ? 22 : 38;
+            const startY = n.seatTier === 0 ? 84 : 69;
+            const strokeColor = n.isFallback
+              ? '#94A3B8'
+              : n.isWithin8
+                ? '#5ECBC0'
+                : '#E2B855';
+            return (
+              <line
+                key={`${n.assignment.participantId}-${n.girl.id}`}
+                x1={n.seatX}
+                y1={startY}
+                x2={n.girlX}
+                y2={targetY}
+                stroke={strokeColor}
+                strokeWidth={n.isWithin8 ? '0.7' : '0.5'}
+                strokeDasharray={n.isWithin8 ? undefined : '1.8 1.5'}
+                strokeOpacity={n.isWithin8 ? '0.9' : '0.75'}
+              />
+            );
+          })}
+        </svg>
+
+        {/* 上排：被觀看女孩頭像 Pin */}
+        {girlNodes.map((g) => {
+          const topClass = g.girlTier === 0 ? 'top-[8%]' : 'top-[24%]';
+          return (
+            <div
+              key={g.girl.id}
+              className={`absolute ${topClass} z-20 flex -translate-x-1/2 flex-col items-center`}
+              style={{ left: `${g.girlX}%` }}
+            >
+              <div
+                className={`h-8 w-8 overflow-hidden rounded-full bg-[#19203A] ring-2 ${
+                  g.isFallbackOnly
+                    ? 'ring-slate-400/70'
+                    : g.hasGoldenViewer
+                      ? 'ring-[#5ECBC0] shadow-[0_0_10px_rgba(94,203,192,0.5)]'
+                      : 'ring-[#E2B855]'
+                }`}
+              >
+                <img
+                  src={`./images/avatars/${g.girl.id}.jpg`}
+                  alt={g.girl.name}
+                  className="h-full w-full object-cover"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+              </div>
+              <span className="mt-0.5 rounded bg-[#0A0E1E]/90 px-1 text-[9px] font-black whitespace-nowrap text-white">
+                {g.girl.name}
+              </span>
+            </div>
+          );
+        })}
+
+        {/* 下排：每位朋友座位 Pin */}
+        {seatNodes.map((n) => {
+          const bottomClass = n.seatTier === 0 ? 'bottom-[7%]' : 'bottom-[23%]';
+          const isMoved = n.assignment.needsMoveFromPrevSet;
+          return (
+            <div
+              key={n.assignment.participantId}
+              className={`absolute ${bottomClass} z-30 -translate-x-1/2`}
+              style={{ left: `${n.seatX}%` }}
+            >
+              <div
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black whitespace-nowrap shadow-md ${
+                  isMoved
+                    ? 'bg-amber-400 text-[#11152A] ring-2 ring-amber-200/80'
+                    : 'bg-white text-[#11152A] ring-2 ring-[#5ECBC0]/80'
+                }`}
+              >
+                <span>{n.assignment.participantName}</span>
+                <span className="rounded bg-[#11152A]/12 px-1 font-mono-num text-[9px]">
+                  {n.seatShort}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 
 /**
  * 觀眾第一視角頭像雷達圖（100% 對齊 cheerleader_ace_viva 24 席 + 1.2 席樓梯物理座標與 3 層防撞演算法）
@@ -629,280 +889,278 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                 </div>
               </div>
 
-              {/* 首推黃金區保底達成摘要橫幅（分級提示前 3 局必打與第 4/5 延長局） */}
+              {/* 精簡版全場狀態摘要列 */}
               {planResult.goldenSummary && planResult.goldenSummary.eligibleFanCount > 0 && (
                 <div
-                  className={`mt-4 flex flex-col gap-1.5 rounded-2xl border px-4 py-3 text-xs ${
+                  className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-bold ${
                     planResult.goldenSummary.missingGoldenParticipantNames.length === 0 &&
                     planResult.goldenSummary.extendedOnlyParticipantNames.length === 0
                       ? 'border-emerald-300 bg-emerald-50/80 text-emerald-900'
                       : 'border-amber-300 bg-amber-50/90 text-amber-950'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[11px] font-black text-white ${
-                          planResult.goldenSummary.missingGoldenParticipantNames.length === 0 &&
-                          planResult.goldenSummary.extendedOnlyParticipantNames.length === 0
-                            ? 'bg-[#5BAE84]'
-                            : 'bg-amber-600'
-                        }`}
-                      >
-                        首推黃金區保底
-                      </span>
-                      <span>
-                        前 3 局必打達標：{planResult.goldenSummary.coreAchievedCount} / {planResult.goldenSummary.eligibleFanCount} 位一般球迷（未出席首推自動由次推遞補）
-                      </span>
-                    </div>
-                    <span className="font-mono-num text-[11px] font-black text-[#212047]/75">
-                      5 局總換位：{planResult.goldenSummary.totalMoves} 次 · 最低分：{planResult.goldenSummary.minFinalScore} 分
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-black text-white ${
+                        planResult.goldenSummary.missingGoldenParticipantNames.length === 0 &&
+                        planResult.goldenSummary.extendedOnlyParticipantNames.length === 0
+                          ? 'bg-[#5BAE84]'
+                          : 'bg-amber-600'
+                      }`}
+                    >
+                      前 3 局保底 {planResult.goldenSummary.coreAchievedCount}/{planResult.goldenSummary.eligibleFanCount}
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[#212047]/80">
+                      總換位 {planResult.goldenSummary.totalMoves} 次 · 最低 {planResult.goldenSummary.minFinalScore} 分
                     </span>
                   </div>
-                  {planResult.goldenSummary.extendedOnlyParticipantNames.length > 0 && (
-                    <div className="font-bold text-amber-800">
-                      僅於第 4–5 延長局達標（輕扣 10 分）：{planResult.goldenSummary.extendedOnlyParticipantNames.join('、')}
-                    </div>
-                  )}
-                  {planResult.goldenSummary.missingGoldenParticipantNames.length > 0 && (
-                    <div className="font-bold text-rose-700">
-                      全 5 局未達標（重罰扣 25 分）：{planResult.goldenSummary.missingGoldenParticipantNames.join('、')}（建議補充該區座位或調整志願序）
+                  {(planResult.goldenSummary.extendedOnlyParticipantNames.length > 0 ||
+                    planResult.goldenSummary.missingGoldenParticipantNames.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {planResult.goldenSummary.extendedOnlyParticipantNames.length > 0 && (
+                        <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-amber-900">
+                          僅延長達標：{planResult.goldenSummary.extendedOnlyParticipantNames.join('、')}
+                        </span>
+                      )}
+                      {planResult.goldenSummary.missingGoldenParticipantNames.length > 0 && (
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-700">
+                          未達標：{planResult.goldenSummary.missingGoldenParticipantNames.join('、')}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
               )}
 
-              {/* 各局換位結果卡片清單 */}
-              <div className="mt-6 space-y-6">
-                {displayedSets.map((setRes) => (
-                  <div
-                    key={setRes.setKey}
-                    className={`overflow-hidden rounded-2xl border p-4 sm:p-5 ${
-                      setRes.isGuaranteedSet
-                        ? 'border-[#212047]/10 bg-[#F4FAF8]'
-                        : 'border-dashed border-[#212047]/20 bg-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#212047]/10 pb-3">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-lg px-2.5 py-1 text-xs font-black text-white ${
-                            setRes.isGuaranteedSet ? 'bg-[#5BAE84]' : 'bg-slate-500'
-                          }`}
-                        >
-                          {setRes.setShortLabel}
-                        </span>
-                        <span className="text-sm font-black text-[#212047]">
-                          {setRes.setLabel} 換位安排
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            setRes.isGuaranteedSet
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-200 text-slate-700'
-                          }`}
-                        >
-                          {setRes.isGuaranteedSet ? '必打局 · 權重 1.0' : '延長局 · 權重 0.5'}
-                        </span>
+              {/* 各局換位結果卡片清單（圖說優先：誰 → 位置 → 看誰） */}
+              <div className="mt-5 space-y-5">
+                {displayedSets.map((setRes) => {
+                  const setStation = expandedMatchSets.find((s) => s.setKey === setRes.setKey);
+                  return (
+                    <div
+                      key={setRes.setKey}
+                      className={`overflow-hidden rounded-2xl border p-3.5 sm:p-4 ${
+                        setRes.isGuaranteedSet
+                          ? 'border-[#212047]/10 bg-[#F4FAF8]'
+                          : 'border-dashed border-[#212047]/20 bg-[#F8FAFC]'
+                      }`}
+                    >
+                      {/* 單行局數標頭 */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-lg px-2.5 py-1 text-xs font-black text-white ${
+                              setRes.isGuaranteedSet ? 'bg-[#5BAE84]' : 'bg-slate-500'
+                            }`}
+                          >
+                            {setRes.setShortLabel}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              setRes.isGuaranteedSet
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {setRes.isGuaranteedSet ? '必打 ×1.0' : '延長 ×0.5'}
+                          </span>
+                        </div>
+                        {setRes.unassignedSeats.length > 0 && (
+                          <span className="text-[11px] font-bold text-[#212047]/55">
+                            空位：
+                            {setRes.unassignedSeats
+                              .map((s) => s.label.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, ''))
+                              .join('、')}
+                          </span>
+                        )}
                       </div>
-                      <span className="text-xs text-[#212047]/60">
-                        （每局結束與破 10 分時交換站位）
-                      </span>
-                    </div>
 
-                    {/* 參與者分配名單（支援直接展開每人的第一視角個人雷達） */}
-                    <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                      {setRes.assignments.map((a) => {
-                        const isMoved = a.needsMoveFromPrevSet;
-                        const radarCardKey = `${setRes.setKey}_${a.participantId}`;
-                        const isRadarExpanded = Boolean(expandedGroupRadars[radarCardKey]);
-                        const participantObj = planResult.participants.find(
-                          (p) => p.id === a.participantId
-                        );
-                        const expandedStation = expandedMatchSets.find(
-                          (s) => s.setKey === setRes.setKey
-                        );
+                      {/* 全場 2F 座位與「誰看誰」圖說地圖 */}
+                      <GroupSetVisualMap setRes={setRes} station={setStation} />
 
-                        let cardPrimaryRadar: TargetGirlRadarPill | undefined = undefined;
-                        let cardAllRadars: TargetGirlRadarPill[] = [];
-                        let cardIsFallbackRadar = false;
-                        if (isRadarExpanded && expandedStation && a.assignedSeat) {
-                          const orderedGirlIds = [...(participantObj?.targetGirlIds || [a.targetGirlId])];
-                          if (!orderedGirlIds.includes(a.targetGirlId)) {
-                            orderedGirlIds.push(a.targetGirlId);
-                          }
-                          orderedGirlIds.forEach((gId, gIdx) => {
-                            const r = computeTargetGirlRadar(a.assignedSeat, gId, expandedStation);
-                            if (r) {
-                              r.preferenceOrder = gIdx + 1;
-                              cardAllRadars.push(r);
+                      {/* 極簡「誰 → 座位 → 看誰」圖說膠囊列 */}
+                      <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+                        {setRes.assignments.map((a) => {
+                          const isMoved = a.needsMoveFromPrevSet;
+                          const radarCardKey = `${setRes.setKey}_${a.participantId}`;
+                          const isRadarExpanded = Boolean(expandedGroupRadars[radarCardKey]);
+                          const participantObj = planResult.participants.find(
+                            (p) => p.id === a.participantId
+                          );
+                          const seatShort = a.assignedSeat
+                            ? a.assignedSeat.label.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '')
+                            : '無座';
+                          const prevSeatShort = a.prevSeatLabel
+                            ? a.prevSeatLabel.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '')
+                            : '';
+                          const isAbsent = a.hasAnyAttendingTarget === false;
+                          const frontGirl = a.frontGirlAfter10 || a.frontGirlInit;
+                          const showSeparateFront =
+                            Boolean(frontGirl) &&
+                            (isAbsent || frontGirl?.id !== a.targetGirl.id);
+
+                          let cardPrimaryRadar: TargetGirlRadarPill | undefined = undefined;
+                          let cardAllRadars: TargetGirlRadarPill[] = [];
+                          let cardIsFallbackRadar = false;
+                          if (isRadarExpanded && setStation && a.assignedSeat) {
+                            const orderedGirlIds = [
+                              ...(participantObj?.targetGirlIds || [a.targetGirlId]),
+                            ];
+                            if (!orderedGirlIds.includes(a.targetGirlId)) {
+                              orderedGirlIds.push(a.targetGirlId);
                             }
-                          });
-                          if (cardAllRadars.length === 0) {
-                            const fallbackIds = Array.from(
-                              new Set(
-                                [a.frontGirlAfter10?.id, a.frontGirlInit?.id].filter(
-                                  (id): id is string => Boolean(id)
-                                )
-                              )
-                            );
-                            fallbackIds.forEach((gId, gIdx) => {
-                              const r = computeTargetGirlRadar(a.assignedSeat, gId, expandedStation);
+                            orderedGirlIds.forEach((gId, gIdx) => {
+                              const r = computeTargetGirlRadar(a.assignedSeat, gId, setStation);
                               if (r) {
                                 r.preferenceOrder = gIdx + 1;
                                 cardAllRadars.push(r);
                               }
                             });
-                            cardIsFallbackRadar = cardAllRadars.length > 0;
+                            if (cardAllRadars.length === 0) {
+                              const fallbackIds = Array.from(
+                                new Set(
+                                  [a.frontGirlAfter10?.id, a.frontGirlInit?.id].filter(
+                                    (id): id is string => Boolean(id)
+                                  )
+                                )
+                              );
+                              fallbackIds.forEach((gId, gIdx) => {
+                                const r = computeTargetGirlRadar(a.assignedSeat, gId, setStation);
+                                if (r) {
+                                  r.preferenceOrder = gIdx + 1;
+                                  cardAllRadars.push(r);
+                                }
+                              });
+                              cardIsFallbackRadar = cardAllRadars.length > 0;
+                            }
+                            cardPrimaryRadar =
+                              cardAllRadars.find((r) => r.targetGirlId === a.targetGirlId) ||
+                              cardAllRadars[0];
                           }
-                          cardPrimaryRadar =
-                            cardAllRadars.find((r) => r.targetGirlId === a.targetGirlId) ||
-                            cardAllRadars[0];
-                        }
 
-                        return (
-                          <div
-                            key={a.participantId}
-                            className={`relative rounded-2xl border bg-white p-4 transition-all ${
-                              isRadarExpanded ? 'md:col-span-2 ring-2 ring-[#5ECBC0]/70' : ''
-                            } ${
-                              isMoved
-                                ? 'border-amber-400/80 shadow-xs ring-1 ring-amber-300'
-                                : 'border-[#212047]/10'
-                            }`}
-                          >
-                            {isMoved ? (
-                              <div className="absolute top-3 right-3 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800 ring-1 ring-amber-300">
-                                需換位（由 {a.prevSeatLabel}）
-                              </div>
-                            ) : a.isNoMoveLocked ? (
-                              <div className="absolute top-3 right-3 rounded-md bg-[#212047] px-2 py-0.5 text-[10px] font-black text-[#7ADAD0] ring-1 ring-[#5ECBC0]/60">
-                                鎖定不換位
-                              </div>
-                            ) : null}
-
-                            <div className="flex items-center gap-3">
-                              <img
-                                src={`./images/avatars/${a.targetGirl.id}.jpg`}
-                                alt={a.targetGirl.name}
-                                className="h-12 w-12 rounded-full object-cover ring-2 ring-[#5BAE84]"
-                                onError={(e) => {
-                                  (e.target as HTMLElement).style.display = 'none';
-                                }}
-                              />
-                              <div className="min-w-0">
-                                <span className="text-xs font-bold text-[#212047]/60">
-                                  朋友：{a.participantName}
-                                </span>
-                                <div className="flex flex-wrap items-baseline gap-1.5">
-                                  <span className="text-base font-black text-[#212047]">
-                                    {a.assignedSeat ? a.assignedSeat.label : '候補 / 無座位'}
+                          return (
+                            <div
+                              key={a.participantId}
+                              className={`rounded-xl border bg-white px-3 py-2.5 transition-all ${
+                                isRadarExpanded ? 'md:col-span-2 ring-2 ring-[#5ECBC0]/70' : ''
+                              } ${
+                                isMoved
+                                  ? 'border-amber-400/80 ring-1 ring-amber-200'
+                                  : 'border-[#212047]/10'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                {/* 核心圖說：誰 [位置] → 看誰 */}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-black text-[#212047]">
+                                    {a.participantName}
                                   </span>
-                                  <span
-                                    className={`rounded-md px-1.5 py-0.2 text-[10px] font-extrabold ${
-                                      a.rankLevel === 'perfect'
-                                        ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
-                                        : a.rankLevel === 'great'
-                                          ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
-                                          : 'bg-gray-100 text-gray-700'
-                                    }`}
-                                  >
-                                    {a.rankBadge}
+                                  <span className="rounded-lg bg-[#212047] px-2 py-0.5 font-mono-num text-xs font-black text-white">
+                                    {seatShort}
                                   </span>
-                                  {a.isPrimaryGoldenZone && (
-                                    <span className="rounded-md bg-[#E2B855]/25 px-1.5 py-0.2 text-[10px] font-black text-[#8A6100] ring-1 ring-[#E2B855]">
-                                      首推黃金區 · {a.goldenPeriodText}
+                                  {isMoved ? (
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
+                                      ⇄ 自 {prevSeatShort}
                                     </span>
-                                  )}
-                                  {a.comboBadge && (
-                                    <span className="rounded-md bg-fuchsia-100 px-1.5 py-0.2 text-[10px] font-black text-fuchsia-800 ring-1 ring-fuchsia-300">
-                                      {a.comboBadge}
+                                  ) : a.isNoMoveLocked ? (
+                                    <span className="rounded bg-[#212047]/10 px-1.5 py-0.5 text-[10px] font-black text-[#212047]">
+                                      鎖定
+                                    </span>
+                                  ) : null}
+
+                                  <span className="text-xs font-black text-[#212047]/35">→</span>
+
+                                  {/* 看誰（頭像 + 姓名） */}
+                                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F4FAF8] py-0.5 pr-2 pl-0.5 ring-1 ring-[#212047]/10">
+                                    <img
+                                      src={`./images/avatars/${a.targetGirl.id}.jpg`}
+                                      alt={a.targetGirl.name}
+                                      className={`h-6 w-6 rounded-full object-cover ${
+                                        isAbsent
+                                          ? 'grayscale opacity-60 ring-1 ring-rose-400'
+                                          : a.isPrimaryGoldenZone
+                                            ? 'ring-2 ring-[#5BAE84]'
+                                            : 'ring-1 ring-[#212047]/20'
+                                      }`}
+                                      onError={(e) => {
+                                        (e.target as HTMLElement).style.display = 'none';
+                                      }}
+                                    />
+                                    <span className="text-xs font-black text-[#212047]">
+                                      {a.targetGirl.name}
+                                    </span>
+                                    {isAbsent ? (
+                                      <span className="rounded bg-rose-100 px-1 text-[9px] font-black text-rose-700">
+                                        未出席
+                                      </span>
+                                    ) : a.isPrimaryGoldenZone ? (
+                                      <span className="rounded bg-emerald-100 px-1 text-[9px] font-black text-emerald-800">
+                                        ★ 黃金區
+                                      </span>
+                                    ) : null}
+                                  </div>
+
+                                  {/* 若正前直視女孩與目標不同，補上極簡正前頭像 */}
+                                  {showSeparateFront && frontGirl && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-0.5 pr-2 pl-0.5 text-[10px] font-bold text-[#212047]/75">
+                                      <img
+                                        src={`./images/avatars/${frontGirl.id}.jpg`}
+                                        alt={frontGirl.name}
+                                        className="h-4 w-4 rounded-full object-cover"
+                                        onError={(e) => {
+                                          (e.target as HTMLElement).style.display = 'none';
+                                        }}
+                                      />
+                                      <span>正前 {frontGirl.name}</span>
                                     </span>
                                   )}
                                 </div>
-                              </div>
-                            </div>
 
-                            {/* 詳細資訊 */}
-                            <div className="mt-3 space-y-1.5 border-t border-[#212047]/5 pt-2.5 text-xs">
-                              <div className="flex items-center justify-between">
-                                <span className="text-[#212047]/70">
-                                  {a.preferenceOrder && a.preferenceOrder > 1
-                                    ? `本局目標（${a.preferenceOrder}推）：`
-                                    : '首推目標女孩：'}
-                                </span>
-                                <span className="font-bold text-[#212047]">
-                                  #{a.targetGirl.number} {a.targetGirl.name}
-                                </span>
+                                {/* 右側極簡操作：雷達展開 + 個人頁 */}
+                                {a.assignedSeat && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleGroupRadar(radarCardKey)}
+                                      className={`rounded-full px-2.5 py-1 text-[10px] font-black transition-all ${
+                                        isRadarExpanded
+                                          ? 'bg-[#212047] text-[#7ADAD0]'
+                                          : 'bg-[#E6F5F1] text-[#212047] hover:bg-[#5BAE84] hover:text-white'
+                                      }`}
+                                    >
+                                      {isRadarExpanded ? '收起 ▴' : '雷達 ▾'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedParticipantId(a.participantId);
+                                        setViewMode('individual');
+                                      }}
+                                      className="rounded-full px-2 py-1 text-[10px] font-bold text-[#3F8E67] hover:bg-[#E6F5F1]"
+                                    >
+                                      攻略 →
+                                    </button>
+                                  </div>
+                                )}
                               </div>
 
-                              <div className="flex items-center justify-between">
-                                <span className="text-[#212047]/70">正前方直視女孩：</span>
-                                <span className="font-bold text-[#3F8E67]">
-                                  {a.frontGirlAfter10
-                                    ? `${a.frontGirlAfter10.name} (破10分)`
-                                    : '無站位'}
-                                </span>
-                              </div>
-
-                              <div className="rounded-lg bg-[#F4FAF8] p-1.5 text-[11px] text-[#212047]/80">
-                                {a.viewNote}
-                              </div>
-
-                              {/* 個人雷達展開按鈕與快速前往個人攻略 */}
-                              {a.assignedSeat && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleGroupRadar(radarCardKey)}
-                                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-black transition-all ${
-                                      isRadarExpanded
-                                        ? 'bg-[#212047] text-[#7ADAD0]'
-                                        : 'bg-[#E6F5F1] text-[#212047] ring-1 ring-[#5BAE84]/40 hover:bg-[#5BAE84] hover:text-white'
-                                    }`}
-                                  >
-                                    <span>
-                                      {isRadarExpanded ? '收起本局個人雷達 ▴' : '展開本局個人雷達 ▾'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedParticipantId(a.participantId);
-                                      setViewMode('individual');
-                                    }}
-                                    className="text-[11px] font-bold text-[#3F8E67] underline hover:text-[#212047]"
-                                  >
-                                    檢視 {a.participantName} 全 5 局雷達攻略 →
-                                  </button>
-                                </div>
+                              {/* 展開後呈現個人第一視角雷達 */}
+                              {isRadarExpanded && cardPrimaryRadar && (
+                                <VisualSeatRadarCard
+                                  radar={cardPrimaryRadar}
+                                  allRadars={cardAllRadars}
+                                  frontGirlInit={a.frontGirlInit}
+                                  frontGirlAfter10={a.frontGirlAfter10}
+                                  isFallbackFrontRadar={cardIsFallbackRadar}
+                                />
                               )}
                             </div>
-
-                            {/* 展開後直接呈現與所有想看女孩相對位置的個人第一視角雷達 */}
-                            {isRadarExpanded && cardPrimaryRadar && (
-                              <VisualSeatRadarCard
-                                radar={cardPrimaryRadar}
-                                allRadars={cardAllRadars}
-                                frontGirlInit={a.frontGirlInit}
-                                frontGirlAfter10={a.frontGirlAfter10}
-                                isFallbackFrontRadar={cardIsFallbackRadar}
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* 閒置空位 */}
-                    {setRes.unassignedSeats.length > 0 && (
-                      <div className="mt-4 rounded-xl bg-white/70 p-3 text-xs text-[#212047]/70">
-                        <span className="font-bold text-[#212047]">本局未指派空位：</span>
-                        {setRes.unassignedSeats.map((s) => s.label).join('、')}
+                          );
+                        })}
                       </div>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
