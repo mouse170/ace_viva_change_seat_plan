@@ -24,15 +24,42 @@ import { PlanResultsSection } from './components/PlanResultsSection';
 import { PlanCardModal } from './components/PlanCardModal';
 import { ConfigStringModal } from './components/ConfigStringModal';
 
-const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v1';
-const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v1';
-const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v1';
+const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v2';
+const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v2';
+const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v2';
 
-const DEFAULT_PARTICIPANTS: Participant[] = [
-  { id: 'p-k', name: 'K', role: 'fan', targetGirlIds: ['yixuan', 'ann', 'yipei'], priority: 1 },
-  { id: 'p-chu', name: 'Chu', role: 'fan', targetGirlIds: ['sinping', 'jungheejung'], priority: 2 },
-  { id: 'p-jay', name: 'Jay', role: 'fan', targetGirlIds: ['yixuan', 'mega', 'yipei'], priority: 3 },
-];
+const PRESET_CONFIG_BY_MATCH: Record<
+  string,
+  { seatsText: string; participants: Participant[] }
+> = {
+  '2026-12-12': {
+    seatsText: 'A20, A24, A22, B12, B14, B17, C4, C22',
+    participants: [
+      { id: 'p-1212-chu', name: 'Chu', role: 'fan', targetGirlIds: ['weiwei', 'sinping', 'leejuhee'], priority: 1 },
+      { id: 'p-1212-luopang', name: '羅胖', role: 'fan', targetGirlIds: ['yipei', 'leejuhee', 'chayounghyun'], priority: 2 },
+      { id: 'p-1212-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping', 'ella', 'nicole'], priority: 3 },
+      { id: 'p-1212-cheche', name: '車車站姐', role: 'fan', targetGirlIds: ['chayounghyun', 'peichen', 'weiwei'], priority: 4 },
+      { id: 'p-1212-zhongting', name: '仲廷朋友', role: 'fan', targetGirlIds: ['yipei', 'sinping', 'chayounghyun'], priority: 5 },
+      { id: 'p-1212-ajie', name: '阿傑', role: 'fan', targetGirlIds: ['yipei', 'mega', 'weiwei'], priority: 6 },
+      { id: 'p-1212-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'ella', 'nicole'], priority: 7 },
+      { id: 'p-1212-keith', name: 'Keith', role: 'fan', targetGirlIds: ['ella', 'nicole', 'peichen'], priority: 8 },
+    ],
+  },
+  '2026-12-13': {
+    seatsText: 'A1, A18, A20, A22, B17, C4',
+    participants: [
+      { id: 'p-1213-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping', 'mega', 'ella'], priority: 1 },
+      { id: 'p-1213-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['weiwei', 'yipei', 'yuri'], priority: 2 },
+      { id: 'p-1213-keith', name: 'Keith', role: 'fan', targetGirlIds: ['peichen', 'leejuhee', 'ella'], priority: 3 },
+      { id: 'p-1213-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei', 'chayounghyun', 'mega'], priority: 4 },
+      { id: 'p-1213-chu', name: 'Chu', role: 'fan', targetGirlIds: ['leejuhee', 'nicole', 'yipei'], priority: 5 },
+      { id: 'p-1213-xiaya', name: '夏亞', role: 'fan', targetGirlIds: ['weiwei', 'leejuhee', 'yuri'], priority: 6 },
+    ],
+  },
+};
+
+const DEFAULT_MATCH_PRESET = PRESET_CONFIG_BY_MATCH['2026-12-12'];
+const DEFAULT_PARTICIPANTS: Participant[] = DEFAULT_MATCH_PRESET.participants;
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -125,8 +152,8 @@ export const MainApp: React.FC = () => {
         // ignore
       }
     }
-    // 預設給予 3 席範例測試座位（B3-13、A3-20、C3-4）
-    return parseSeatsInput('B13, A20, C4');
+    // 預設給予對應場次之座位資訊
+    return parseSeatsInput(DEFAULT_MATCH_PRESET.seatsText);
   });
 
   // 3. 參與者名單
@@ -189,14 +216,19 @@ export const MainApp: React.FC = () => {
     localStorage.setItem(MATCH_ID_STORAGE_KEY, selectedMatchId);
   }, [selectedMatchId]);
 
-  // 載入範例測試資料（B3-13、A3-20、C3-4｜K、Chu、Jay 3 人配置）
+  // 載入對應場次之預設座位與人員需求列表（支援 12/12 八人與 12/13 六人）
   const handleLoadSundayCase = () => {
-    if (!ACTIVE_STATION_ROTATION_SCHEDULES.some((m) => m.matchId === selectedMatchId)) {
-      setSelectedMatchId(ACTIVE_STATION_ROTATION_SCHEDULES[0]?.matchId || '2026-11-21');
-    }
-    const exampleSeats = parseSeatsInput('B13, A20, C4');
-    setHeldSeats(exampleSeats);
-    setParticipants(DEFAULT_PARTICIPANTS.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] })));
+    const targetMatchId = ACTIVE_STATION_ROTATION_SCHEDULES.some(
+      (m) => m.matchId === selectedMatchId
+    )
+      ? selectedMatchId
+      : ACTIVE_STATION_ROTATION_SCHEDULES[0]?.matchId || '2026-12-12';
+    setSelectedMatchId(targetMatchId);
+    const preset = PRESET_CONFIG_BY_MATCH[targetMatchId] || DEFAULT_MATCH_PRESET;
+    setHeldSeats(parseSeatsInput(preset.seatsText));
+    setParticipants(
+      preset.participants.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] }))
+    );
   };
 
   // 目前場次資料
