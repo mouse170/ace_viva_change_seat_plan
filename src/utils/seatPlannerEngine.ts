@@ -28,6 +28,10 @@ export type ExceptionSetKey = PlanSetKey | 'set1_4' | 'set2_5';
 export type SolverStrategy = 'balanced' | 'max_view' | 'min_moves';
 export type GoldenGuaranteeStatus = 'core_achieved' | 'extended_only' | 'missed' | 'exempt';
 
+export interface SolverOptions {
+  allowMidSetSwap?: boolean; // 是否允許局中破 10 分（第 5 局為 8 分換邊）時段再換位
+}
+
 export interface ExpandedSetStation {
   setKey: PlanSetKey;
   sourceSetKey: 'set1_4' | 'set2_5' | 'set3';
@@ -261,6 +265,11 @@ export interface ParticipantSetAssignment {
   isSatisfiedInSet?: boolean; // 本局是否滿足任一志願需求（正前方直視或跨區 ≤6.5 席黃金視野）
   isCrossZoneGolden?: boolean; // 本局是否透過跨區相鄰黃金視野（如 A4-22 看 B 區小號）命中目標
   isSingleTargetFollower?: boolean; // 是否為單推緊跟型參與者
+  after10AssignedSeat?: HeldSeat | null; // 若啟用局中換位（破 10 分 / 第 5 局 8 分），後半段分配席位
+  needsMidSetSwap?: boolean; // 本局是否於局中破 10 分 / 第 5 局 8 分換邊時起身換位
+  midSetSwapLabel?: string; // 如「破 10 分換位」或「8 分換位」
+  midSetTargetGirl?: AceVivaMember; // 局中換位後之目標女孩
+  midSetScore?: number; // 局中換位後半段視野分數
 }
 
 export interface SetPlanResult {
@@ -302,6 +311,7 @@ export interface FullMatchPlanResult {
   presetTitle?: string;
   presetNotes?: string[];
   presetImageUrl?: string; // 前次對話最終結果附圖路徑
+  allowMidSetSwap?: boolean; // 是否啟用局中破 10 分換位
 }
 
 export interface PhaseRadarDetail {
@@ -1119,7 +1129,7 @@ export const STRATEGY_CONFIGS: Record<
   max_view: {
     label: '極致視野',
     shortLabel: '極致視野',
-    description: '純粹追求視野與多推連擊極大化，不計局間起身換位次數',
+    description: '追求視野與多推連擊極大化，不計換位次數並考量第 5 局 8 分換邊頻繁換位',
     swapPenalty: 0,
   },
   min_moves: {
@@ -1775,8 +1785,10 @@ export function solveFullMatchPlan(
   match: MatchStationSchedule,
   heldSeats: HeldSeat[],
   participants: Participant[],
-  strategy: SolverStrategy = 'balanced'
+  strategy: SolverStrategy = 'balanced',
+  options: SolverOptions = {}
 ): FullMatchPlanResult {
+  const allowMidSetSwap = Boolean(options.allowMidSetSwap);
   const memberMap = new Map(MEMBERS.map((m) => [m.id, m]));
   const safeHeldSeats = Array.isArray(heldSeats) ? heldSeats : [];
   const safeParticipants = (Array.isArray(participants) ? participants : []).map((p, idx) =>
@@ -2203,7 +2215,185 @@ export function solveFullMatchPlan(
   }
 
   const finalSetsResults = bestSetsResults || [];
-  const totalMoves = refreshMoveFlagsAndUnassigned(finalSetsResults, safeHeldSeats);
+  let totalMoves = refreshMoveFlagsAndUnassigned(finalSetsResults, safeHeldSeats);
+
+  // Step 3.5: 局中破 10 分換位與「極致視野模式第 5 局 8 分換邊頻繁換位」最佳化
+  if (safeHeldSeats.length > 0 && safeParticipants.length > 0) {
+    finalSetsResults.forEach((setRes, sIdx) => {
+      const setStation = expandedSets[sIdx];
+      const isSet5MaxViewSwap = strategy === 'max_view' && setStation.setKey === 'set5';
+      if (!allowMidSetSwap && !isSet5MaxViewSwap) return;
+
+      const phaseW = getSetPhaseWeights(setStation.setKey);
+      const midSwapLabel = setStation.setKey === 'set5' ? '8 分換位' : '破 10 分換位';
+      // 極致視野第 5 局 8 分換邊不計換位懲罰，允許頻繁換位；一般局中換位依策略權衡
+      const midSwapPenalty =
+        strategy === 'max_view' ? 0 : strategy === 'min_moves' ? swapPenalty * 1.1 : swapPenalty * 0.85;
+
+      // 構造純開局前段與純破 10 分後段單一評分矩陣
+      const initOnlyStation = {
+        setKey: setStation.setKey,
+        initial: setStation.initial,
+        after10Points: setStation.initial,
+      };
+      const afterOnlyStation = {
+        setKey: setStation.setKey,
+        initial: setStation.after10Points,
+        after10Points: setStation.after10Points,
+      };
+
+      const initWeightMatrix: number[][] = [];
+      const initEvalMatrix: ReturnType<typeof evaluateParticipantSeatSatisfaction>[][] = [];
+      const afterWeightMatrix: number[][] = [];
+      const afterEvalMatrix: ReturnType<typeof evaluateParticipantSeatSatisfaction>[][] = [];
+
+      // 若為極致視野第 5 局或全域開啟局中換位，前段也以純開局最佳化（尊重硬約束）
+      safeParticipants.forEach((p, pIdx) => {
+        const curAssign = setRes.assignments[pIdx];
+        const mustStaySame = isParticipantNoMoveInSet(p, setStation.setKey);
+        const fixedSeatKey = getParticipantFixedSeatInSet(p, setStation.setKey);
+        const prevSetSeat =
+          sIdx > 0
+            ? finalSetsResults[sIdx - 1].assignments.find((a) => a.participantId === p.id)
+                ?.after10AssignedSeat ||
+              finalSetsResults[sIdx - 1].assignments.find((a) => a.participantId === p.id)
+                ?.assignedSeat
+            : undefined;
+
+        const iRow: number[] = [];
+        const iEvalRow: ReturnType<typeof evaluateParticipantSeatSatisfaction>[] = [];
+        safeHeldSeats.forEach((seat) => {
+          const ev = evaluateParticipantSeatSatisfaction(seat, p, initOnlyStation);
+          iEvalRow.push(ev);
+          let w = ev.satisfactionScore + (p.role === 'flex' ? -60 : 40);
+          if (ev.isSatisfiedInSet && p.role !== 'flex') w += ev.isSingleTargetFollower ? 22 : 12;
+          if (prevSetSeat && prevSetSeat.key !== seat.key) w -= swapPenalty;
+          if (mustStaySame && prevSetSeat) w += seat.key === prevSetSeat.key ? 2500 : -2500;
+          if (fixedSeatKey) w += seat.key === fixedSeatKey ? 3000 : -3000;
+          iRow.push(w);
+        });
+        initWeightMatrix.push(iRow);
+        initEvalMatrix.push(iEvalRow);
+
+        // 若該員硬鎖原座或固定席位，後半段不可起身換位
+        if (curAssign && !curAssign.assignedSeat) {
+          afterWeightMatrix.push(safeHeldSeats.map(() => -9999));
+          afterEvalMatrix.push(
+            safeHeldSeats.map((seat) => evaluateParticipantSeatSatisfaction(seat, p, afterOnlyStation))
+          );
+          return;
+        }
+      });
+
+      const initMatched = solveHungarianMaxWeight(initWeightMatrix);
+
+      safeParticipants.forEach((p, pIdx) => {
+        const initSeatIdx = initMatched[pIdx];
+        const initSeat =
+          initSeatIdx !== undefined && initSeatIdx >= 0 ? safeHeldSeats[initSeatIdx] : null;
+        const mustStaySame = isParticipantNoMoveInSet(p, setStation.setKey);
+        const fixedSeatKey = getParticipantFixedSeatInSet(p, setStation.setKey);
+
+        const aRow: number[] = [];
+        const aEvalRow: ReturnType<typeof evaluateParticipantSeatSatisfaction>[] = [];
+        safeHeldSeats.forEach((seat) => {
+          const ev = evaluateParticipantSeatSatisfaction(seat, p, afterOnlyStation);
+          aEvalRow.push(ev);
+          let w = ev.satisfactionScore + (p.role === 'flex' ? -60 : 40);
+          if (ev.isSatisfiedInSet && p.role !== 'flex') w += ev.isSingleTargetFollower ? 22 : 12;
+          if (initSeat && initSeat.key !== seat.key) w -= midSwapPenalty;
+          if (mustStaySame && initSeat) w += seat.key === initSeat.key ? 2500 : -2500;
+          if (fixedSeatKey) w += seat.key === fixedSeatKey ? 3000 : -3000;
+          aRow.push(w);
+        });
+        afterWeightMatrix[pIdx] = aRow;
+        afterEvalMatrix[pIdx] = aEvalRow;
+      });
+
+      const afterMatched = solveHungarianMaxWeight(afterWeightMatrix);
+
+      safeParticipants.forEach((p, pIdx) => {
+        const initSeatIdx = initMatched[pIdx];
+        const afterSeatIdx = afterMatched[pIdx];
+        if (initSeatIdx === undefined || initSeatIdx < 0 || !safeHeldSeats[initSeatIdx]) return;
+
+        const initSeat = safeHeldSeats[initSeatIdx];
+        const afterSeat =
+          afterSeatIdx !== undefined && afterSeatIdx >= 0 && safeHeldSeats[afterSeatIdx]
+            ? safeHeldSeats[afterSeatIdx]
+            : initSeat;
+        const initEv = initEvalMatrix[pIdx][initSeatIdx];
+        const afterEv =
+          afterSeatIdx !== undefined && afterSeatIdx >= 0
+            ? afterEvalMatrix[pIdx][afterSeatIdx]
+            : evaluateParticipantSeatSatisfaction(initSeat, p, afterOnlyStation);
+
+        const combinedScore = Math.round(
+          initEv.satisfactionScore * phaseW.initWeight +
+            afterEv.satisfactionScore * phaseW.afterWeight
+        );
+        const didMidSwap = afterSeat.key !== initSeat.key;
+        if (didMidSwap) totalMoves++;
+
+        const targetGirl = memberMap.get(initEv.bestTargetGirlId) || MEMBERS[0];
+        const afterTargetGirl = memberMap.get(afterEv.bestTargetGirlId) || targetGirl;
+
+        const targetAssign = setRes.assignments.find((a) => a.participantId === p.id);
+        if (targetAssign) {
+          targetAssign.assignedSeat = initSeat;
+          targetAssign.after10AssignedSeat = afterSeat;
+          targetAssign.needsMidSetSwap = didMidSwap;
+          targetAssign.midSetSwapLabel = didMidSwap ? midSwapLabel : undefined;
+          targetAssign.midSetTargetGirl = afterTargetGirl;
+          targetAssign.midSetScore = afterEv.satisfactionScore;
+          targetAssign.score = Math.max(targetAssign.score, combinedScore);
+          targetAssign.targetGirlId = initEv.bestTargetGirlId;
+          targetAssign.targetGirl = targetGirl;
+          targetAssign.frontGirlInit = initEv.frontGirlInit;
+          targetAssign.frontGirlAfter10 = afterEv.frontGirlAfter10;
+          targetAssign.isPrimaryGoldenInit = initEv.isPrimaryGoldenInit;
+          targetAssign.isPrimaryGoldenAfter10 = afterEv.isPrimaryGoldenAfter10;
+          targetAssign.isPrimaryGoldenZone =
+            initEv.isPrimaryGoldenZone || afterEv.isPrimaryGoldenZone;
+          targetAssign.isSatisfiedInSet = initEv.isSatisfiedInSet || afterEv.isSatisfiedInSet;
+          targetAssign.viewNote = didMidSwap
+            ? `${phaseW.initLabel} ${initSeat.label} → ${midSwapLabel} ${afterSeat.label}`
+            : `${phaseW.initLabel} ${initEv.directionInitText} · ${phaseW.afterLabel} ${afterEv.directionAfter10Text}`;
+        }
+      });
+    });
+
+    // 重新計算局間換位標記（考慮上一局結束時實際坐的 after10AssignedSeat）
+    let prevEndMap = new Map<string, HeldSeat>();
+    let recomputedMoves = 0;
+    for (const setRes of finalSetsResults) {
+      const nextEndMap = new Map<string, HeldSeat>();
+      const usedKeys = new Set<string>();
+      for (const a of setRes.assignments) {
+        if (a.assignedSeat) {
+          usedKeys.add(a.assignedSeat.key);
+          const prevSeat = prevEndMap.get(a.participantId);
+          if (prevSeat && prevSeat.key !== a.assignedSeat.key) {
+            a.needsMoveFromPrevSet = true;
+            a.prevSeatLabel = prevSeat.label;
+            recomputedMoves++;
+          } else {
+            a.needsMoveFromPrevSet = false;
+            a.prevSeatLabel = undefined;
+          }
+          if (a.needsMidSetSwap && a.after10AssignedSeat) {
+            recomputedMoves++;
+            nextEndMap.set(a.participantId, a.after10AssignedSeat);
+          } else {
+            nextEndMap.set(a.participantId, a.assignedSeat);
+          }
+        }
+      }
+      setRes.unassignedSeats = safeHeldSeats.filter((s) => !usedKeys.has(s.key));
+      prevEndMap = nextEndMap;
+    }
+    totalMoves = recomputedMoves;
+  }
 
   // Step 4: 彙整全隊前 3 局滿足度、首推黃金區保底與綜合統計摘要
   const goldenSummary = computeGoldenSummary(finalSetsResults, safeParticipants, totalMoves);
@@ -2215,6 +2405,7 @@ export function solveFullMatchPlan(
     participants: safeParticipants,
     heldSeats: safeHeldSeats,
     goldenSummary,
+    allowMidSetSwap,
   };
 }
 

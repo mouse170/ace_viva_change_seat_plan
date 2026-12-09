@@ -44,6 +44,7 @@ interface PerMatchLocalSave {
   heldSeats: HeldSeat[];
   participants: Participant[];
   strategy: SolverStrategy;
+  allowMidSetSwap?: boolean;
   useLockedPreset: boolean;
   isCustomModified: boolean;
   updatedAt: string;
@@ -155,6 +156,7 @@ function createDefaultSaveForMatch(matchId: string): PerMatchLocalSave {
       noMoveSetKeys: p.noMoveSetKeys ? [...p.noMoveSetKeys] : undefined,
     })),
     strategy: 'balanced',
+    allowMidSetSwap: false,
     useLockedPreset: Boolean(PRESET_CONFIG_BY_MATCH[matchId]),
     isCustomModified: false,
     updatedAt: '',
@@ -184,6 +186,7 @@ function loadAllPerMatchSaves(): Record<string, PerMatchLocalSave> {
                   entry.strategy === 'max_view' || entry.strategy === 'min_moves'
                     ? entry.strategy
                     : freshDefault.strategy,
+                allowMidSetSwap: Boolean(entry.allowMidSetSwap),
                 useLockedPreset: Boolean(entry.useLockedPreset),
               };
             } else {
@@ -196,6 +199,7 @@ function loadAllPerMatchSaves(): Record<string, PerMatchLocalSave> {
                   entry.strategy === 'max_view' || entry.strategy === 'min_moves'
                     ? entry.strategy
                     : 'balanced',
+                allowMidSetSwap: Boolean(entry.allowMidSetSwap),
                 useLockedPreset: Boolean(entry.useLockedPreset),
                 isCustomModified: isCustom,
                 updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
@@ -298,6 +302,7 @@ export const MainApp: React.FC = () => {
   const currentMatchSave: PerMatchLocalSave =
     matchSaves[selectedMatchId] || createDefaultSaveForMatch(selectedMatchId);
   const { heldSeats, participants, strategy, useLockedPreset } = currentMatchSave;
+  const allowMidSetSwap = Boolean(currentMatchSave.allowMidSetSwap);
 
   // 更新指定日期（預設目前日期）之本機獨立存檔
   const updateMatchSave = (
@@ -407,6 +412,15 @@ export const MainApp: React.FC = () => {
     }));
   };
 
+  const handleToggleMidSetSwap = (nextAllow: boolean) => {
+    updateMatchSave(selectedMatchId, (prev) => ({
+      ...prev,
+      allowMidSetSwap: nextAllow,
+      useLockedPreset: false,
+      updatedAt: formatNowTime(),
+    }));
+  };
+
   // 切換場次時保留各自日期的本機獨立存檔（不再覆蓋另一天的設定）
   const handleSelectMatch = (nextMatchId: string) => {
     setSelectedMatchId(nextMatchId);
@@ -455,12 +469,13 @@ export const MainApp: React.FC = () => {
 
   // 即時計算三種排位策略之全場 5 局解，供即時對比換位次數與最低分
   const strategyPlans: Record<SolverStrategy, FullMatchPlanResult> = useMemo(() => {
+    const opts = { allowMidSetSwap };
     return {
-      balanced: solveFullMatchPlan(currentMatch, heldSeats, participants, 'balanced'),
-      max_view: solveFullMatchPlan(currentMatch, heldSeats, participants, 'max_view'),
-      min_moves: solveFullMatchPlan(currentMatch, heldSeats, participants, 'min_moves'),
+      balanced: solveFullMatchPlan(currentMatch, heldSeats, participants, 'balanced', opts),
+      max_view: solveFullMatchPlan(currentMatch, heldSeats, participants, 'max_view', opts),
+      min_moves: solveFullMatchPlan(currentMatch, heldSeats, participants, 'min_moves', opts),
     };
-  }, [currentMatch, heldSeats, participants]);
+  }, [currentMatch, heldSeats, participants, allowMidSetSwap]);
 
   // 當前場次是否存在附圖確認協調版
   const activeMatchPreset = PRESET_CONFIG_BY_MATCH[currentMatch.matchId];
@@ -769,6 +784,8 @@ export const MainApp: React.FC = () => {
             planResult={planResult}
             strategy={strategy}
             onStrategyChange={handleUserStrategyChange}
+            allowMidSetSwap={allowMidSetSwap}
+            onToggleMidSetSwap={handleToggleMidSetSwap}
             strategyPlans={strategyPlans}
             hasLockedPreset={Boolean(lockedPresetPlan)}
             isUsingLockedPreset={Boolean(useLockedPreset && lockedPresetPlan)}

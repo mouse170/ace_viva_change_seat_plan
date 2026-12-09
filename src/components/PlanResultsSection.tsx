@@ -796,10 +796,18 @@ const FiveSetMatrixTable: React.FC<{
                       {seat.label}
                     </td>
                     {sets.map((setRes) => {
-                      const assigned = setRes.assignments.find(
+                      const hasMidSwapInSet = setRes.assignments.some((a) => a.needsMidSetSwap);
+                      const assignedInit = setRes.assignments.find(
                         (a) => a.assignedSeat?.key === seat.key
                       );
-                      if (!assigned) {
+                      const assignedAfter = hasMidSwapInSet
+                        ? setRes.assignments.find(
+                            (a) =>
+                              (a.after10AssignedSeat?.key ?? a.assignedSeat?.key) === seat.key
+                          )
+                        : assignedInit;
+
+                      if (!assignedInit && !assignedAfter) {
                         return (
                           <td
                             key={`${seat.key}-${setRes.setKey}`}
@@ -809,6 +817,62 @@ const FiveSetMatrixTable: React.FC<{
                           </td>
                         );
                       }
+
+                      // 若本局有局中換位（破 10 分 / 第 5 局 8 分）且前後半段坐此席位的人不同，清楚分兩列顯示
+                      if (
+                        hasMidSwapInSet &&
+                        assignedInit?.participantId !== assignedAfter?.participantId
+                      ) {
+                        const splitTag = setRes.setKey === 'set5' ? '8分後' : '破10分';
+                        return (
+                          <td
+                            key={`${seat.key}-${setRes.setKey}`}
+                            className="border-r border-[#161A36]/8 px-1.5 py-1.5 last:border-r-0"
+                          >
+                            <div className="flex flex-col items-center gap-0.5 leading-tight">
+                              {assignedInit ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectParticipant(assignedInit.participantId)}
+                                  className="rounded px-1.5 py-0.5 text-xs font-black hover:bg-[#161A36]/5"
+                                  style={{
+                                    color: getParticipantDisplayColor(assignedInit.participantName),
+                                  }}
+                                >
+                                  {assignedInit.participantName}
+                                </button>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-[#64748B]">空位</span>
+                              )}
+                              <div className="flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 ring-1 ring-amber-200/80">
+                                <span className="text-[9px] font-bold text-amber-800">
+                                  {splitTag}
+                                </span>
+                                {assignedAfter ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectParticipant(assignedAfter.participantId)}
+                                    className="text-xs font-black hover:underline"
+                                    style={{
+                                      color: getParticipantDisplayColor(
+                                        assignedAfter.participantName
+                                      ),
+                                    }}
+                                  >
+                                    {assignedAfter.participantName}
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-[#64748B]">
+                                    空位
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      const assigned = assignedInit || assignedAfter!;
                       const color = getParticipantDisplayColor(assigned.participantName);
                       return (
                         <td
@@ -853,6 +917,8 @@ interface PlanResultsSectionProps {
   planResult: FullMatchPlanResult;
   strategy: SolverStrategy;
   onStrategyChange: (strategy: SolverStrategy) => void;
+  allowMidSetSwap?: boolean;
+  onToggleMidSetSwap?: (nextAllow: boolean) => void;
   strategyPlans: Record<SolverStrategy, FullMatchPlanResult>;
   hasLockedPreset?: boolean;
   isUsingLockedPreset?: boolean;
@@ -866,6 +932,8 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
   planResult,
   strategy,
   onStrategyChange,
+  allowMidSetSwap = false,
+  onToggleMidSetSwap,
   strategyPlans,
   hasLockedPreset,
   isUsingLockedPreset,
@@ -1029,15 +1097,26 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                     {isUsingLockedPreset ? '目前：附圖協調確認版' : '切回附圖協調確認版'}
                   </button>
                 )}
+                {onToggleMidSetSwap && (
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-1 text-xs font-black text-[#161A36] ring-1 ring-[#161A36]/15">
+                    <input
+                      type="checkbox"
+                      checked={allowMidSetSwap}
+                      onChange={(e) => onToggleMidSetSwap(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#2AB7A9]"
+                    />
+                    <span>允許局中破 10 分換位</span>
+                  </label>
+                )}
                 <span className="text-xs font-medium text-[#525B7A]">
                   {isUsingLockedPreset
-                    ? '點選下方任一策略可改以升級演算法即時重算（附圖確認版維持原排版）'
+                    ? '點選下方任一策略或勾選破 10 分換位即可改以即時演算法重算（附圖確認版維持原排版）'
                     : STRATEGY_CONFIGS[strategy].description}
                 </span>
               </div>
             </div>
             <p className="mt-1.5 text-[11px] font-medium text-[#525B7A]">
-              演算法權重：第 1、3、4 局重 11–25 分 · 第 2 局重開局 1–12 分（防 21 分提早離場） · 第 5 局 8 分換位配合第 2 局 · 跨區狙擊走廊（A21–24↔B 小號、C1–4↔B 大號）
+              演算法權重：第 1、3、4 局重 11–25 分 · 第 2 局重開局 1–12 分（防 21 分提早離場） · 第 5 局 15 分制 8 分換位（極致視野自動允許第 5 局頻繁換位） · 跨區狙擊走廊（A21–24↔B 小號、C1–4↔B 大號）
             </p>
             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(['balanced', 'max_view', 'min_moves'] as SolverStrategy[]).map((modeKey) => {
@@ -1329,6 +1408,14 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                                   <span className="rounded-lg bg-[#212047] px-2 py-0.5 font-mono-num text-xs font-black text-white">
                                     {seatShort}
                                   </span>
+                                  {a.needsMidSetSwap && a.after10AssignedSeat && (
+                                    <span className="rounded-lg bg-amber-100 px-2 py-0.5 font-mono-num text-[10px] font-black text-amber-900 ring-1 ring-amber-300">
+                                      ⇄ {a.midSetSwapLabel || '破10分換位'} →{' '}
+                                      {a.after10AssignedSeat.label
+                                        .replace(/\s*區\s*/g, '')
+                                        .replace(/\s*號\s*/g, '')}
+                                    </span>
+                                  )}
                                   {isMoved ? (
                                     <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
                                       ⇄ 自 {prevSeatShort}
