@@ -15,9 +15,10 @@ import { MEMBERS, type AceVivaMember } from '../data/members';
 
 export interface HeldSeat {
   zone: AceZoneId;
+  row?: number;  // 排數（例如 3 排、4 排；選填，無排數時顯示「A 區 5 號」）
   seat: number;
-  label: string; // 例如 "A 區 5 號"
-  key: string;   // 例如 "A-5"
+  label: string; // 例如 "A3-20"、"A4-22" 或 "A 區 5 號"
+  key: string;   // 例如 "A3-20" 或 "A-5"
 }
 
 export type ParticipantRole = 'fan' | 'flex'; // 'fan': 一般球迷, 'flex': 配合功能角（自由人補位）
@@ -257,6 +258,9 @@ export interface ParticipantSetAssignment {
   isPrimaryFallback?: boolean; // 原首推未出席而由下一順位遞補
   hasAnyAttendingTarget?: boolean; // 志願女孩本場是否有任何一位出席
   isNoMoveLocked?: boolean; // 本局因個人「不換位鎖定」條件強制維持原座
+  isSatisfiedInSet?: boolean; // 本局是否滿足任一志願需求（正前方直視或跨區 ≤6.5 席黃金視野）
+  isCrossZoneGolden?: boolean; // 本局是否透過跨區相鄰黃金視野（如 A4-22 看 B 區小號）命中目標
+  isSingleTargetFollower?: boolean; // 是否為單推緊跟型參與者
 }
 
 export interface SetPlanResult {
@@ -275,6 +279,8 @@ export interface MatchGoldenSummary {
   totalFanCount: number;
   eligibleFanCount: number; // 有至少一位志願女孩本場出席之一般球迷數
   coreAchievedCount: number; // 前 3 局必打局達標人數
+  coreTwoSatisfiedCount?: number; // 前 3 局滿足至少 2 局志願之人數
+  coreThreeSatisfiedCount?: number; // 前 3 局達成 3 局全滿足之人數
   goldenAchievedCount: number; // 全 5 局任一局達標人數（含僅延長局達標）
   extendedOnlyParticipantIds: string[];
   extendedOnlyParticipantNames: string[];
@@ -292,6 +298,9 @@ export interface FullMatchPlanResult {
   participants: Participant[];
   heldSeats: HeldSeat[];
   goldenSummary?: MatchGoldenSummary;
+  isLockedPreset?: boolean; // true 代表此為附圖協調鎖定排位
+  presetTitle?: string;
+  presetNotes?: string[];
 }
 
 export interface PhaseRadarDetail {
@@ -634,6 +643,8 @@ function evaluateSingleGirlSeat(
       directionAfter10Text: '本場未出席',
       isDirectFrontInit: false,
       isDirectFrontAfter: false,
+      isCrossNearGolden: false,
+      isDirectOrNearGolden: false,
       viewNote: '本場未出席',
     };
   }
@@ -659,6 +670,15 @@ function evaluateSingleGirlSeat(
   if (resAfter.isDirectFront) baseScore += 24;
   if (resInit.isDirectFront) baseScore += 10;
 
+  // 跨區緊鄰黃金視野（如 A22/A24 看 B 區小號，或 C2/C4 看 B 區大號，距離 <= 6.5 席）
+  const isCrossNearAfter = !resAfter.isDirectFront && resAfter.distance <= 6.5;
+  const isCrossNearInit = !resInit.isDirectFront && resInit.distance <= 6.5;
+  if (isCrossNearAfter) baseScore += 10;
+  if (isCrossNearInit) baseScore += 4;
+
+  const isDirectOrNearGolden =
+    resAfter.isDirectFront || resInit.isDirectFront || isCrossNearAfter || isCrossNearInit;
+
   return {
     isPresent: true,
     initZone,
@@ -670,6 +690,8 @@ function evaluateSingleGirlSeat(
     directionAfter10Text: resAfter.directionText,
     isDirectFrontInit: resInit.isDirectFront,
     isDirectFrontAfter: resAfter.isDirectFront,
+    isCrossNearGolden: (isCrossNearAfter || isCrossNearInit) && !resAfter.isDirectFront && !resInit.isDirectFront,
+    isDirectOrNearGolden,
     viewNote: `開局 ${resInit.directionText} · 破 10 分 ${resAfter.directionText}`,
   };
 }
@@ -713,6 +735,9 @@ function evaluateParticipantSeatSatisfaction(
   comboBonus: number;
   isPrimaryFallback: boolean;
   hasAnyAttendingTarget: boolean;
+  isSatisfiedInSet: boolean;
+  isCrossZoneGolden: boolean;
+  isSingleTargetFollower: boolean;
 } {
   const memberMap = new Map(MEMBERS.map((m) => [m.id, m]));
 
@@ -752,6 +777,9 @@ function evaluateParticipantSeatSatisfaction(
       comboBonus: 0,
       isPrimaryFallback: false,
       hasAnyAttendingTarget: false,
+      isSatisfiedInSet: false,
+      isCrossZoneGolden: false,
+      isSingleTargetFollower: false,
     };
   }
 
@@ -816,11 +844,15 @@ function evaluateParticipantSeatSatisfaction(
       comboBonus: 0,
       isPrimaryFallback: false,
       hasAnyAttendingTarget: false,
+      isSatisfiedInSet: false,
+      isCrossZoneGolden: false,
+      isSingleTargetFollower: false,
     };
   }
 
   const effectivePrimaryEntry = presentEntries[0];
   const isPrimaryFallback = effectivePrimaryEntry.originalOrder > 1;
+  const isSingleTargetFollower = presentEntries.length === 1;
 
   // 4. 依本場有效志願序計算單局主命中女孩分數
   const PREF_ORDER_WEIGHTS = [1.0, 0.82, 0.65];
@@ -911,11 +943,17 @@ function evaluateParticipantSeatSatisfaction(
     rankBadge = `${rankBadge} (${bestPreferenceOrder}推)`;
   }
 
-  // 判定是否達成「本場有效首推正前方直視黃金區」
+  // 判定是否達成「本場有效首推黃金區」與「本局滿足任一志願需求」
   const primaryEval = effectivePrimaryEntry.evalResult;
   const isPrimaryGoldenAfter10 = primaryEval.isDirectFrontAfter;
   const isPrimaryGoldenInit = primaryEval.isDirectFrontInit;
-  const isPrimaryGoldenZone = isPrimaryGoldenAfter10 || isPrimaryGoldenInit;
+  const isPrimaryGoldenZone =
+    isPrimaryGoldenAfter10 ||
+    isPrimaryGoldenInit ||
+    (isSingleTargetFollower && primaryEval.isDirectOrNearGolden);
+  const isSatisfiedInSet = presentEntries.some((e) => e.evalResult.isDirectOrNearGolden);
+  const isCrossZoneGolden = bestEvalResult.isCrossNearGolden;
+
   let goldenPeriodText: string | undefined = undefined;
   if (isPrimaryGoldenAfter10 && isPrimaryGoldenInit) {
     goldenPeriodText = '全場正前方';
@@ -923,6 +961,8 @@ function evaluateParticipantSeatSatisfaction(
     goldenPeriodText = '破10分正前方';
   } else if (isPrimaryGoldenInit) {
     goldenPeriodText = '開局正前方';
+  } else if (isPrimaryGoldenZone) {
+    goldenPeriodText = '跨區近距黃金';
   }
 
   return {
@@ -948,6 +988,9 @@ function evaluateParticipantSeatSatisfaction(
     comboBonus,
     isPrimaryFallback,
     hasAnyAttendingTarget: true,
+    isSatisfiedInSet,
+    isCrossZoneGolden,
+    isSingleTargetFollower,
   };
 }
 
@@ -1216,12 +1259,26 @@ export function solveSetPlan(
         hardLockAdjustment += seat.key === fixedSeatKey ? 2500 : -2500;
       }
 
-      // 效用非線性微調：避免把某人塞到極差遠距位置
+      // 效用非線性微調：避免把某人塞到極差遠距位置，並獎勵「本局滿足任一志願」與「緊跟單推」
       const rawScore = evaluation.satisfactionScore;
       const equityScore = rawScore < 45 ? rawScore - (45 - rawScore) * 0.8 : rawScore;
+      const satisfiedBoost =
+        p.role !== 'flex' && evaluation.isSatisfiedInSet
+          ? evaluation.isSingleTargetFollower
+            ? 24
+            : 14
+          : 0;
+      const rowPenalty = p.role !== 'flex' && seat.row && seat.row >= 4 ? 2.5 : 0;
 
       weightRow.push(
-        equityScore + rolePriorityBase + historicalBonus + goldenAdjustment - moveCost + hardLockAdjustment
+        equityScore +
+          satisfiedBoost +
+          rolePriorityBase +
+          historicalBonus +
+          goldenAdjustment -
+          moveCost -
+          rowPenalty +
+          hardLockAdjustment
       );
     });
 
@@ -1281,6 +1338,9 @@ export function solveSetPlan(
         isPrimaryFallback: evaluation.isPrimaryFallback,
         hasAnyAttendingTarget: evaluation.hasAnyAttendingTarget,
         isNoMoveLocked: isParticipantNoMoveInSet(p, setStation.setKey),
+        isSatisfiedInSet: evaluation.isSatisfiedInSet,
+        isCrossZoneGolden: evaluation.isCrossZoneGolden,
+        isSingleTargetFollower: evaluation.isSingleTargetFollower,
       });
     } else {
       unassignedParticipants.push(p);
@@ -1364,15 +1424,24 @@ function refreshMoveFlagsAndUnassigned(
 
 interface FullMatchObjective {
   constraintViolations: number; // 違反「不換位鎖定」或「指定座位鎖定」的總次數（最高優先級必須為 0）
-  missingAllCount: number; // 全 5 局皆未達標人數
-  missingCoreCount: number; // 前 3 局必打局未達標人數
+  coreTwoShortfall: number; // 前 3 局必打局中，每人「滿足任一志願 < 2 局」的缺口總和
+  followerThreeShortfall: number; // 單推緊跟型前 3 局「滿足 < 3 局」的缺口總和
+  missingAllCount: number; // 全 5 局皆未達首推黃金區人數
+  missingCoreCount: number; // 前 3 局必打局未達首推黃金區人數
+  coreThreeShortfall: number; // 全體一般球迷前 3 局「滿足 < 3 局」的缺口總和
   minFinalScore: number; // 一般球迷最低個人最終得分
+  sortedFinalScores: number[]; // Leximin 公平性向量（由低到高排序）
   effectiveTotal: number; // 全員加權最終得分總和 - 換位懲罰
   totalMoves: number;
 }
 
 /**
- * 評估 5 局全域聯合最佳化目標函數（第 0 順位嚴格守住不換位與鎖位硬約束；分級權重：前 3 局 1.0、第 4/5 局 0.5）
+ * 評估 5 局全域聯合最佳化目標函數：
+ * 0. 嚴格守住不換位與鎖位硬約束
+ * 1. 前 3 局每人至少滿足 2 局志願（含正前方與跨區 ≤6.5 席黃金視角）
+ * 2. 緊跟單推型力拚前 3 局全滿足（3/3）
+ * 3. 全員首推黃金區保底與前 3 局 3/3 滿足最大化
+ * 4. Leximin 逐位拉齊公平性 + 總分 - 換位懲罰（彈性 5 局獨立最佳化）
  */
 function evaluateFullMatchObjective(
   setsResults: SetPlanResult[],
@@ -1383,18 +1452,23 @@ function evaluateFullMatchObjective(
   const participantMap = new Map(participants.map((p) => [p.id, p]));
   let totalMoves = 0;
   let constraintViolations = 0;
-  const prevSeatByP = new Map<string, string>();
+  let rowSwitchPenalty = 0;
+  const prevSeatByP = new Map<string, HeldSeat>();
 
   for (let sIdx = 0; sIdx < numSets; sIdx++) {
     const setRes = setsResults[sIdx];
     for (const a of setRes.assignments) {
       const pObj = participantMap.get(a.participantId);
       if (a.assignedSeat) {
-        const prevKey = prevSeatByP.get(a.participantId);
-        if (prevKey && prevKey !== a.assignedSeat.key) {
+        const prevSeat = prevSeatByP.get(a.participantId);
+        if (prevSeat && prevSeat.key !== a.assignedSeat.key) {
           totalMoves++;
           if (pObj && isParticipantNoMoveInSet(pObj, setRes.setKey)) {
             constraintViolations++;
+          }
+          // 若 3 排與 4 排之間頻繁互換，給予輕微排數保護懲罰
+          if (prevSeat.row && a.assignedSeat.row && prevSeat.row !== a.assignedSeat.row) {
+            rowSwitchPenalty += 1.2;
           }
         }
         if (pObj) {
@@ -1403,7 +1477,7 @@ function evaluateFullMatchObjective(
             constraintViolations++;
           }
         }
-        prevSeatByP.set(a.participantId, a.assignedSeat.key);
+        prevSeatByP.set(a.participantId, a.assignedSeat);
       }
     }
   }
@@ -1412,22 +1486,32 @@ function evaluateFullMatchObjective(
   if (fanParticipants.length === 0) {
     return {
       constraintViolations,
+      coreTwoShortfall: 0,
+      followerThreeShortfall: 0,
       missingAllCount: 0,
       missingCoreCount: 0,
+      coreThreeShortfall: 0,
       minFinalScore: 100,
+      sortedFinalScores: [100],
       effectiveTotal: 100 - totalMoves * swapPenalty,
       totalMoves,
     };
   }
 
+  let coreTwoShortfall = 0;
+  let followerThreeShortfall = 0;
+  let coreThreeShortfall = 0;
   let missingAllCount = 0;
   let missingCoreCount = 0;
   let minFinalScore = Infinity;
   let totalFinalScore = 0;
+  const finalScores: number[] = [];
 
   for (const p of fanParticipants) {
     let coreGolden = 0;
     let extGolden = 0;
+    let coreSatisfied = 0;
+    let isSingleFollower = false;
     let weightedSum = 0;
     let weightSum = 0;
     let hasAttendingTarget = false;
@@ -1438,9 +1522,13 @@ function evaluateFullMatchObjective(
         weightedSum += a.score * s.weight;
         weightSum += s.weight;
         if (a.hasAnyAttendingTarget) hasAttendingTarget = true;
+        if (a.isSingleTargetFollower) isSingleFollower = true;
         if (a.isPrimaryGoldenZone) {
           if (s.isGuaranteedSet) coreGolden++;
           else extGolden++;
+        }
+        if (s.isGuaranteedSet && a.isSatisfiedInSet) {
+          coreSatisfied++;
         }
       }
     }
@@ -1449,6 +1537,15 @@ function evaluateFullMatchObjective(
     let penalty = 0;
 
     if (hasAttendingTarget) {
+      if (coreSatisfied < 2) {
+        coreTwoShortfall += 2 - coreSatisfied;
+      }
+      if (coreSatisfied < 3) {
+        coreThreeShortfall += 3 - coreSatisfied;
+        if (isSingleFollower) {
+          followerThreeShortfall += 3 - coreSatisfied;
+        }
+      }
       if (coreGolden === 0) {
         missingCoreCount++;
         if (extGolden === 0) {
@@ -1461,18 +1558,35 @@ function evaluateFullMatchObjective(
     }
 
     const finalScore = Math.max(0, rawAvg - penalty);
+    finalScores.push(finalScore);
     if (finalScore < minFinalScore) minFinalScore = finalScore;
     totalFinalScore += finalScore;
   }
 
+  finalScores.sort((a, b) => a - b);
+
   return {
     constraintViolations,
+    coreTwoShortfall,
+    followerThreeShortfall,
     missingAllCount,
     missingCoreCount,
+    coreThreeShortfall,
     minFinalScore: minFinalScore === Infinity ? 0 : minFinalScore,
-    effectiveTotal: totalFinalScore - totalMoves * swapPenalty,
+    sortedFinalScores: finalScores,
+    effectiveTotal: totalFinalScore - totalMoves * swapPenalty - rowSwitchPenalty,
     totalMoves,
   };
+}
+
+function compareLeximin(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (Math.abs(a[i] - b[i]) >= 1) {
+      return a[i] - b[i];
+    }
+  }
+  return 0;
 }
 
 function isObjectiveBetter(
@@ -1484,36 +1598,60 @@ function isObjectiveBetter(
   if (candidate.constraintViolations !== current.constraintViolations) {
     return candidate.constraintViolations < current.constraintViolations;
   }
-  // 1. 優先：減少全 5 局皆未達標人數
+  // 1. 最核心目標：前 3 局每人至少滿足 2 局志願需求（缺口越小越佳）
+  if (candidate.coreTwoShortfall !== current.coreTwoShortfall) {
+    return candidate.coreTwoShortfall < current.coreTwoShortfall;
+  }
+  // 2. 緊跟單推型優先衝刺前 3 局全滿足（3/3）
+  if (candidate.followerThreeShortfall !== current.followerThreeShortfall) {
+    return candidate.followerThreeShortfall < current.followerThreeShortfall;
+  }
+  // 3. 避免任何人全 5 局未命中首推黃金區
   if (candidate.missingAllCount !== current.missingAllCount) {
     return candidate.missingAllCount < current.missingAllCount;
   }
-  // 2. 次優先：減少前 3 局必打局未達標人數
-  if (candidate.missingCoreCount !== current.missingCoreCount) {
-    return candidate.missingCoreCount < current.missingCoreCount;
+  // 4. 在非佛系模式下，優先衝刺全體前 3 局 3/3 滿貫與首推前 3 局保底
+  if (strategy !== 'min_moves') {
+    if (candidate.coreThreeShortfall !== current.coreThreeShortfall) {
+      return candidate.coreThreeShortfall < current.coreThreeShortfall;
+    }
+    if (candidate.missingCoreCount !== current.missingCoreCount) {
+      return candidate.missingCoreCount < current.missingCoreCount;
+    }
+  } else {
+    if (candidate.missingCoreCount !== current.missingCoreCount) {
+      return candidate.missingCoreCount < current.missingCoreCount;
+    }
   }
-  // 3. 公平性與換位權衡
+
+  // 5. 公平性（Leximin）與換位成本權衡
   if (strategy === 'min_moves') {
-    // 佛系少換位模式：在最低分不大幅下跌（容忍 3 分內）下，優先追求更高綜合效用（含大幅省換位紅利）
-    if (candidate.effectiveTotal > current.effectiveTotal + 1 && candidate.minFinalScore >= current.minFinalScore - 3) {
+    if (
+      candidate.effectiveTotal > current.effectiveTotal + 1 &&
+      candidate.minFinalScore >= current.minFinalScore - 3
+    ) {
       return true;
     }
-    if (candidate.minFinalScore >= current.minFinalScore + 5 && candidate.effectiveTotal >= current.effectiveTotal - 4) {
+    if (
+      candidate.minFinalScore >= current.minFinalScore + 5 &&
+      candidate.effectiveTotal >= current.effectiveTotal - 4
+    ) {
       return true;
     }
     return false;
   }
 
-  // 平衡推薦：兼顧 Max-Min 公平性（最低分權重 ×2.5）與軟性換位成本，避免為了 1–2 分微差而來回大風吹
   if (strategy === 'balanced') {
-    const candBalanced = candidate.minFinalScore * 2.5 + candidate.effectiveTotal;
+    const lexDiff = compareLeximin(candidate.sortedFinalScores, current.sortedFinalScores);
+    const candBalanced = candidate.minFinalScore * 2.5 + candidate.effectiveTotal + (lexDiff > 0 ? 1.5 : lexDiff < 0 ? -1.5 : 0);
     const curBalanced = current.minFinalScore * 2.5 + current.effectiveTotal;
     return candBalanced > curBalanced + 0.5;
   }
 
-  // 極致視野：不計換位次數，嚴格優先拉高全員最低分（Max-Min 公平性），再最大化總分
-  if (candidate.minFinalScore !== current.minFinalScore) {
-    return candidate.minFinalScore > current.minFinalScore;
+  // 極致視野：嚴格 Leximin 逐位拉齊公平性，再最大化總分
+  const lexDiff = compareLeximin(candidate.sortedFinalScores, current.sortedFinalScores);
+  if (lexDiff !== 0) {
+    return lexDiff > 0;
   }
   return candidate.effectiveTotal > current.effectiveTotal + 0.5;
 }
@@ -1566,50 +1704,6 @@ export function solveFullMatchPlan(
     fullScarcityMap.set(p.id, fullAvail);
   });
 
-  // Step 2: 逐局以精確匈牙利演算法建立初始 5 局排程
-  const setsResults: SetPlanResult[] = [];
-  let prevAssignmentsMap: Map<string, HeldSeat> | undefined = undefined;
-  const cumulativeScoresMap = new Map<string, number>();
-  const coreGoldenCountMap = new Map<string, number>();
-  const totalGoldenCountMap = new Map<string, number>();
-
-  for (const setStation of expandedSets) {
-    const setResult = solveSetPlan(
-      setStation,
-      safeHeldSeats,
-      safeParticipants,
-      prevAssignmentsMap,
-      cumulativeScoresMap,
-      coreGoldenCountMap,
-      totalGoldenCountMap,
-      coreScarcityMap,
-      fullScarcityMap,
-      swapPenalty
-    );
-    setsResults.push(setResult);
-
-    prevAssignmentsMap = new Map<string, HeldSeat>();
-    for (const a of setResult.assignments) {
-      if (a.assignedSeat) {
-        prevAssignmentsMap.set(a.participantId, a.assignedSeat);
-        const curScore = cumulativeScoresMap.get(a.participantId) || 0;
-        cumulativeScoresMap.set(a.participantId, curScore + a.score * setStation.weight);
-        if (a.isPrimaryGoldenZone) {
-          totalGoldenCountMap.set(
-            a.participantId,
-            (totalGoldenCountMap.get(a.participantId) || 0) + 1
-          );
-          if (setStation.isGuaranteedSet) {
-            coreGoldenCountMap.set(
-              a.participantId,
-              (coreGoldenCountMap.get(a.participantId) || 0) + 1
-            );
-          }
-        }
-      }
-    }
-  }
-
   // 快速從快取重建單局個人指派物件
   const participantIdxMap = new Map(safeParticipants.map((p, idx) => [p.id, idx]));
   const seatIdxMap = new Map(safeHeldSeats.map((s, idx) => [s.key, idx]));
@@ -1652,15 +1746,78 @@ export function solveFullMatchPlan(
       isPrimaryFallback: evaluation.isPrimaryFallback,
       hasAnyAttendingTarget: evaluation.hasAnyAttendingTarget,
       isNoMoveLocked: isParticipantNoMoveInSet(p, expandedSets[sIdx].setKey),
+      isSatisfiedInSet: evaluation.isSatisfiedInSet,
+      isCrossZoneGolden: evaluation.isCrossZoneGolden,
+      isSingleTargetFollower: evaluation.isSingleTargetFollower,
     };
   };
 
-  // Step 3: 5 局多鄰域全域聯合最佳化
-  let curObjective = evaluateFullMatchObjective(setsResults, safeParticipants, swapPenalty);
-  let refined = true;
-  let round = 0;
+  // Step 2 & 3: 多起點（Multi-Start）匈牙利初始解 + 5 局多鄰域全域聯合最佳化
+  const candidateOrders: number[][] = [
+    [0, 1, 2, 3, 4], // 正向 1→5 局
+    [2, 1, 0, 3, 4], // 逆向 3→1 局先解稀缺衝突局
+    [1, 2, 0, 3, 4], // 第 2 局起手破局部最佳解
+  ];
 
-  while (refined && round < 20) {
+  let bestSetsResults: SetPlanResult[] | null = null;
+  let bestObjective: FullMatchObjective | null = null;
+
+  for (const order of candidateOrders) {
+    const setsResults: SetPlanResult[] = new Array(expandedSets.length);
+    let prevAssignmentsMap: Map<string, HeldSeat> | undefined = undefined;
+    const cumulativeScoresMap = new Map<string, number>();
+    const coreGoldenCountMap = new Map<string, number>();
+    const totalGoldenCountMap = new Map<string, number>();
+
+    for (const sIdx of order) {
+      const setStation = expandedSets[sIdx];
+      const setResult = solveSetPlan(
+        setStation,
+        safeHeldSeats,
+        safeParticipants,
+        sIdx > 0 && setsResults[sIdx - 1]
+          ? new Map(
+              setsResults[sIdx - 1].assignments
+                .filter((a) => a.assignedSeat)
+                .map((a) => [a.participantId, a.assignedSeat!])
+            )
+          : prevAssignmentsMap,
+        cumulativeScoresMap,
+        coreGoldenCountMap,
+        totalGoldenCountMap,
+        coreScarcityMap,
+        fullScarcityMap,
+        swapPenalty
+      );
+      setsResults[sIdx] = setResult;
+
+      prevAssignmentsMap = new Map<string, HeldSeat>();
+      for (const a of setResult.assignments) {
+        if (a.assignedSeat) {
+          prevAssignmentsMap.set(a.participantId, a.assignedSeat);
+          const curScore = cumulativeScoresMap.get(a.participantId) || 0;
+          cumulativeScoresMap.set(a.participantId, curScore + a.score * setStation.weight);
+          if (a.isPrimaryGoldenZone) {
+            totalGoldenCountMap.set(
+              a.participantId,
+              (totalGoldenCountMap.get(a.participantId) || 0) + 1
+            );
+            if (setStation.isGuaranteedSet) {
+              coreGoldenCountMap.set(
+                a.participantId,
+                (coreGoldenCountMap.get(a.participantId) || 0) + 1
+              );
+            }
+          }
+        }
+      }
+    }
+
+    let curObjective = evaluateFullMatchObjective(setsResults, safeParticipants, swapPenalty);
+    let refined = true;
+    let round = 0;
+
+    while (refined && round < 20) {
     refined = false;
     round++;
 
@@ -1928,14 +2085,43 @@ export function solveFullMatchPlan(
         }
       }
     }
+    }
+
+    if (!bestObjective || isObjectiveBetter(curObjective, bestObjective, strategy)) {
+      bestObjective = curObjective;
+      bestSetsResults = setsResults;
+    }
   }
 
-  const totalMoves = refreshMoveFlagsAndUnassigned(setsResults, safeHeldSeats);
+  const finalSetsResults = bestSetsResults || [];
+  const totalMoves = refreshMoveFlagsAndUnassigned(finalSetsResults, safeHeldSeats);
 
-  // Step 4: 彙整全隊首推黃金區保底與綜合統計摘要
+  // Step 4: 彙整全隊前 3 局滿足度、首推黃金區保底與綜合統計摘要
+  const goldenSummary = computeGoldenSummary(finalSetsResults, safeParticipants, totalMoves);
+
+  return {
+    match,
+    strategy,
+    sets: finalSetsResults,
+    participants: safeParticipants,
+    heldSeats: safeHeldSeats,
+    goldenSummary,
+  };
+}
+
+/**
+ * 彙整全隊 5 局滿足度、首推黃金區保底與綜合得分摘要（共用予演算法與附圖鎖定版）
+ */
+function computeGoldenSummary(
+  setsResults: SetPlanResult[],
+  safeParticipants: Participant[],
+  totalMoves: number
+): MatchGoldenSummary {
   const fanParticipants = safeParticipants.filter((p) => p.role !== 'flex');
   let eligibleFanCount = 0;
   let coreAchievedCount = 0;
+  let coreTwoSatisfiedCount = 0;
+  let coreThreeSatisfiedCount = 0;
   const extendedOnlyParticipantIds: string[] = [];
   const extendedOnlyParticipantNames: string[] = [];
   const missingGoldenParticipantIds: string[] = [];
@@ -1946,6 +2132,7 @@ export function solveFullMatchPlan(
   for (const p of fanParticipants) {
     let coreGolden = 0;
     let extGolden = 0;
+    let coreSatisfied = 0;
     let weightedSum = 0;
     let weightSum = 0;
     let hasAttendingTarget = false;
@@ -1960,6 +2147,9 @@ export function solveFullMatchPlan(
           if (s.isGuaranteedSet) coreGolden++;
           else extGolden++;
         }
+        if (s.isGuaranteedSet && a.isSatisfiedInSet) {
+          coreSatisfied++;
+        }
       }
     }
 
@@ -1968,6 +2158,9 @@ export function solveFullMatchPlan(
 
     if (hasAttendingTarget) {
       eligibleFanCount++;
+      if (coreSatisfied >= 2) coreTwoSatisfiedCount++;
+      if (coreSatisfied >= 3) coreThreeSatisfiedCount++;
+
       if (coreGolden >= 1) {
         coreAchievedCount++;
       } else if (extGolden >= 1) {
@@ -1987,24 +2180,158 @@ export function solveFullMatchPlan(
   }
 
   return {
+    totalFanCount: fanParticipants.length,
+    eligibleFanCount,
+    coreAchievedCount,
+    coreTwoSatisfiedCount,
+    coreThreeSatisfiedCount,
+    goldenAchievedCount: eligibleFanCount - missingGoldenParticipantIds.length,
+    extendedOnlyParticipantIds,
+    extendedOnlyParticipantNames,
+    missingGoldenParticipantIds,
+    missingGoldenParticipantNames,
+    totalMoves,
+    minFinalScore: minFinalScore === Infinity ? 0 : minFinalScore,
+    avgFinalScore:
+      fanParticipants.length > 0 ? Math.round(sumFinalScore / fanParticipants.length) : 0,
+  };
+}
+
+/**
+ * 依據附圖確認之 5 局鎖定排位表，直接建構完整 FullMatchPlanResult（含真實視野、雷達、滿足局數統計）
+ * seatScheduleByLabel: { "A3-20": ["麥坤", "阿傑", "翰翰", "麥坤", "阿傑"], ... }（空位以 null 或 "" 或 "工具人空位" 表示）
+ */
+export function buildLockedPresetPlan(
+  match: MatchStationSchedule,
+  heldSeats: HeldSeat[],
+  participants: Participant[],
+  seatScheduleByLabel: Record<string, (string | null)[]>,
+  presetTitle: string,
+  presetNotes: string[]
+): FullMatchPlanResult {
+  const memberMap = new Map(MEMBERS.map((m) => [m.id, m]));
+  const safeHeldSeats = Array.isArray(heldSeats) ? heldSeats : [];
+  const safeParticipants = (Array.isArray(participants) ? participants : []).map((p, idx) =>
+    sanitizeParticipant(p, idx)
+  );
+  const expandedSets = expandMatchToFiveSets(match);
+
+  const seatByLabel = new Map<string, HeldSeat>();
+  safeHeldSeats.forEach((s) => {
+    seatByLabel.set(s.label.toUpperCase(), s);
+    seatByLabel.set(s.key.toUpperCase(), s);
+  });
+
+  const setsResults: SetPlanResult[] = expandedSets.map((setStation, sIdx) => {
+    // 找出本局每位參與者被分配到的座位
+    const participantSeatMap = new Map<string, HeldSeat>();
+    const usedSeatKeys = new Set<string>();
+
+    for (const [seatLabel, namesArr] of Object.entries(seatScheduleByLabel)) {
+      const assignedName = namesArr[sIdx]?.trim();
+      if (!assignedName || assignedName === '工具人空位') continue;
+      const seatObj = seatByLabel.get(seatLabel.toUpperCase());
+      const pObj = safeParticipants.find((p) => p.name === assignedName);
+      if (seatObj && pObj) {
+        participantSeatMap.set(pObj.id, seatObj);
+        usedSeatKeys.add(seatObj.key);
+      }
+    }
+
+    const assignments: ParticipantSetAssignment[] = [];
+    const unassignedParticipants: Participant[] = [];
+
+    for (const p of safeParticipants) {
+      const assignedSeat = participantSeatMap.get(p.id) || null;
+      if (assignedSeat) {
+        const evaluation = evaluateParticipantSeatSatisfaction(assignedSeat, p, setStation);
+        const targetGirl = memberMap.get(evaluation.bestTargetGirlId) || MEMBERS[0];
+        assignments.push({
+          participantId: p.id,
+          participantName: p.name,
+          targetGirlId: evaluation.bestTargetGirlId,
+          targetGirl,
+          isFlexRole: p.role === 'flex',
+          assignedSeat,
+          score: evaluation.satisfactionScore,
+          rankLevel: evaluation.rankLevel,
+          rankBadge: evaluation.rankBadge,
+          distanceInit: evaluation.distanceInit,
+          distanceAfter10: evaluation.distanceAfter10,
+          directionInitText: evaluation.directionInitText,
+          directionAfter10Text: evaluation.directionAfter10Text,
+          frontGirlInit: evaluation.frontGirlInit,
+          frontGirlAfter10: evaluation.frontGirlAfter10,
+          viewNote: evaluation.viewNote,
+          needsMoveFromPrevSet: false,
+          matchedExceptionNote: evaluation.matchedExceptionNote,
+          preferenceOrder: evaluation.preferenceOrder,
+          isPrimaryGoldenZone: evaluation.isPrimaryGoldenZone,
+          isPrimaryGoldenAfter10: evaluation.isPrimaryGoldenAfter10,
+          isPrimaryGoldenInit: evaluation.isPrimaryGoldenInit,
+          goldenPeriodText: evaluation.goldenPeriodText,
+          comboBadge: evaluation.comboBadge,
+          comboBonus: evaluation.comboBonus,
+          isPrimaryFallback: evaluation.isPrimaryFallback,
+          hasAnyAttendingTarget: evaluation.hasAnyAttendingTarget,
+          isNoMoveLocked: isParticipantNoMoveInSet(p, setStation.setKey),
+          isSatisfiedInSet: evaluation.isSatisfiedInSet,
+          isCrossZoneGolden: evaluation.isCrossZoneGolden,
+          isSingleTargetFollower: evaluation.isSingleTargetFollower,
+        });
+      } else {
+        unassignedParticipants.push(p);
+        const firstGirlId = (p.targetGirlIds && p.targetGirlIds[0]) || 'yuri';
+        assignments.push({
+          participantId: p.id,
+          participantName: p.name,
+          targetGirlId: firstGirlId,
+          targetGirl: memberMap.get(firstGirlId) || MEMBERS[0],
+          isFlexRole: p.role === 'flex',
+          assignedSeat: null,
+          score: 0,
+          rankLevel: 'unassigned',
+          rankBadge: '名額已滿',
+          distanceInit: 0,
+          distanceAfter10: 0,
+          directionInitText: '',
+          directionAfter10Text: '',
+          frontGirlInit: null,
+          frontGirlAfter10: null,
+          viewNote: '本局未指派座位',
+          needsMoveFromPrevSet: false,
+        });
+      }
+    }
+
+    const unassignedSeats = safeHeldSeats.filter((s) => !usedSeatKeys.has(s.key));
+
+    return {
+      setKey: setStation.setKey,
+      setNumber: setStation.setNumber,
+      isGuaranteedSet: setStation.isGuaranteedSet,
+      weight: setStation.weight,
+      setLabel: setStation.setLabel,
+      setShortLabel: setStation.setShortLabel,
+      assignments,
+      unassignedSeats,
+      unassignedParticipants,
+    };
+  });
+
+  const totalMoves = refreshMoveFlagsAndUnassigned(setsResults, safeHeldSeats);
+  const goldenSummary = computeGoldenSummary(setsResults, safeParticipants, totalMoves);
+
+  return {
     match,
-    strategy,
+    strategy: 'balanced',
     sets: setsResults,
     participants: safeParticipants,
     heldSeats: safeHeldSeats,
-    goldenSummary: {
-      totalFanCount: fanParticipants.length,
-      eligibleFanCount,
-      coreAchievedCount,
-      goldenAchievedCount: eligibleFanCount - missingGoldenParticipantIds.length,
-      extendedOnlyParticipantIds,
-      extendedOnlyParticipantNames,
-      missingGoldenParticipantIds,
-      missingGoldenParticipantNames,
-      totalMoves,
-      minFinalScore: minFinalScore === Infinity ? 0 : minFinalScore,
-      avgFinalScore: fanParticipants.length > 0 ? Math.round(sumFinalScore / fanParticipants.length) : 0,
-    },
+    goldenSummary,
+    isLockedPreset: true,
+    presetTitle,
+    presetNotes,
   };
 }
 
@@ -2186,27 +2513,31 @@ export function getIndividualPlanItinerary(
 }
 
 /**
- * 批次解析文字為 HeldSeat 陣列
+ * 批次解析文字為 HeldSeat 陣列（完整支援排數格式如 A3-20、A4-22、B3-17，同時相容 A20、A 區 20 號）
  */
 export function parseSeatsInput(inputStr: string): HeldSeat[] {
   const result: HeldSeat[] = [];
   const seen = new Set<string>();
 
-  const regex = /([ABCabc])(?:\s*區|-|_|\s*3-|\s*)?([0-9]{1,2})/g;
+  // 優先擷取「區 + 排數(1~9) + 連字號 + 號(1~24)」，其次擷取「區 + 號(1~24)」
+  const regex = /([ABCabc])(?:\s*([1-9])\s*[-_]\s*([0-9]{1,2})|(?:\s*區|-|_|\s*)?([0-9]{1,2}))/g;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(inputStr)) !== null) {
     const rawZone = match[1].toUpperCase() as AceZoneId;
-    const seatNum = parseInt(match[2], 10);
+    const rowNum = match[2] ? parseInt(match[2], 10) : undefined;
+    const seatNum = parseInt(match[3] ?? match[4], 10);
 
     if (seatNum >= 1 && seatNum <= SEATS_PER_ZONE) {
-      const key = `${rawZone}-${seatNum}`;
+      const key = rowNum ? `${rawZone}${rowNum}-${seatNum}` : `${rawZone}-${seatNum}`;
+      const label = rowNum ? `${rawZone}${rowNum}-${seatNum}` : `${rawZone} 區 ${seatNum} 號`;
       if (!seen.has(key)) {
         seen.add(key);
         result.push({
           zone: rawZone,
+          row: rowNum,
           seat: seatNum,
-          label: `${rawZone} 區 ${seatNum} 號`,
+          label,
           key,
         });
       }
@@ -2215,6 +2546,9 @@ export function parseSeatsInput(inputStr: string): HeldSeat[] {
 
   result.sort((a, b) => {
     if (a.zone !== b.zone) return a.zone.localeCompare(b.zone);
+    const rowA = a.row ?? 0;
+    const rowB = b.row ?? 0;
+    if (rowA !== rowB) return rowA - rowB;
     return a.seat - b.seat;
   });
 
@@ -2328,7 +2662,7 @@ export function exportPlanConfigToString(
     name: configName,
     savedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
     matchId,
-    heldSeats: heldSeats.map((s) => `${s.zone}${s.seat}`),
+    heldSeats: heldSeats.map((s) => (s.row ? `${s.zone}${s.row}-${s.seat}` : `${s.zone}${s.seat}`)),
     participants: participants.map((p, idx) => ({
       name: p.name,
       role: p.role,

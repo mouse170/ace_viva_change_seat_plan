@@ -11,6 +11,7 @@ import {
   type FullMatchPlanResult,
   parseSeatsInput,
   solveFullMatchPlan,
+  buildLockedPresetPlan,
   getIndividualPlanItinerary,
   sanitizeParticipant,
 } from './utils/seatPlannerEngine';
@@ -25,36 +26,84 @@ import { PlanCardModal } from './components/PlanCardModal';
 import { ConfigStringModal } from './components/ConfigStringModal';
 import { ArenaParallaxHero } from './components/ArenaParallaxHero';
 
-const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v2';
-const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v2';
-const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v2';
+const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v3';
+const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v3';
+const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v3';
+const LOCKED_PRESET_STORAGE_KEY = 'ace_viva_locked_preset_v3';
 
-const PRESET_CONFIG_BY_MATCH: Record<
-  string,
-  { seatsText: string; participants: Participant[] }
-> = {
+interface MatchPresetConfig {
+  presetTitle: string;
+  seatsText: string;
+  participants: Participant[];
+  lockedSchedule: Record<string, (string | null)[]>;
+  presetNotes: string[];
+}
+
+const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
   '2026-12-12': {
-    seatsText: 'A20, A24, A22, B12, B14, B17, C4, C22',
+    presetTitle: '12/12｜五局換位表（新版・翰翰加入／工具人空位）',
+    seatsText: 'A3-20, A3-24, A4-22, B3-12, B3-14, B3-17, C3-2, C3-4, C3-22',
     participants: [
-      { id: 'p-1212-chu', name: 'Chu', role: 'fan', targetGirlIds: ['weiwei', 'sinping', 'leejuhee'], priority: 1 },
-      { id: 'p-1212-luopang', name: '羅胖', role: 'fan', targetGirlIds: ['yipei', 'leejuhee', 'chayounghyun'], priority: 2 },
-      { id: 'p-1212-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping', 'ella', 'nicole'], priority: 3 },
-      { id: 'p-1212-cheche', name: '車車站姐', role: 'fan', targetGirlIds: ['chayounghyun', 'peichen', 'weiwei'], priority: 4 },
-      { id: 'p-1212-zhongting', name: '仲廷朋友', role: 'fan', targetGirlIds: ['yipei', 'sinping', 'chayounghyun'], priority: 5 },
-      { id: 'p-1212-ajie', name: '阿傑', role: 'fan', targetGirlIds: ['yipei', 'mega', 'weiwei'], priority: 6 },
-      { id: 'p-1212-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'ella', 'nicole'], priority: 7 },
-      { id: 'p-1212-keith', name: 'Keith', role: 'fan', targetGirlIds: ['ella', 'nicole', 'peichen'], priority: 8 },
+      { id: 'p-1212-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'yipei'], priority: 1 },
+      { id: 'p-1212-keith', name: 'Keith', role: 'fan', targetGirlIds: ['nicole', 'yipei', 'peichen'], priority: 2 },
+      { id: 'p-1212-chu', name: 'Chu', role: 'fan', targetGirlIds: ['sinping', 'leejuhee'], priority: 3 },
+      { id: 'p-1212-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping', 'peichen'], priority: 4 },
+      { id: 'p-1212-ajie', name: '阿傑', role: 'fan', targetGirlIds: ['yipei', 'mega', 'weiwei'], priority: 5 },
+      {
+        id: 'p-1212-cheche',
+        name: '車車站姐',
+        role: 'fan',
+        targetGirlIds: ['chayounghyun'],
+        priority: 6,
+      },
+      { id: 'p-1212-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei'], priority: 7 },
+      { id: 'p-1212-zhongting', name: '仲廷朋友', role: 'flex', targetGirlIds: ['sinping'], priority: 8 },
+    ],
+    lockedSchedule: {
+      'A3-20': ['麥坤', '阿傑', '翰翰', '麥坤', '阿傑'],
+      'A3-24': ['翔翔', '車車站姐', '車車站姐', '翔翔', '車車站姐'],
+      'A4-22': ['仲廷朋友', '仲廷朋友', '阿傑', '仲廷朋友', '仲廷朋友'],
+      'B3-12': ['Chu', '麥坤', null, 'Chu', '麥坤'],
+      'B3-14': [null, 'Keith', 'Keith', null, 'Keith'],
+      'B3-17': ['翰翰', '翔翔', '仲廷朋友', '翰翰', '翔翔'],
+      'C3-2': ['Keith', '翰翰', '翔翔', 'Keith', '翰翰'],
+      'C3-4': ['車車站姐', 'Chu', 'Chu', '車車站姐', 'Chu'],
+      'C3-22': ['阿傑', null, '麥坤', '阿傑', null],
+    },
+    presetNotes: [
+      '第 4 局沿用第 1 局；第 5 局沿用第 2 局（有進行才換位）。',
+      '車車站姐僅第 1、4 局換 C3-4，其餘局坐 A3-24。',
+      '工具人空位為無人使用的可調度座位（羅胖 C3-22 釋出池）。',
+      '每局結束後換位；女孩 10 分換站時，座位不再更動。',
     ],
   },
   '2026-12-13': {
-    seatsText: 'A1, A18, A20, A22, B17, C4',
+    presetTitle: '12/13｜五局換位指示圖（八人座位安排・YoYo 加入版）',
+    seatsText: 'A3-1, A3-18, A3-20, A4-22, B3-17, C3-2, C3-4, C3-8',
     participants: [
-      { id: 'p-1213-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping', 'mega', 'ella'], priority: 1 },
-      { id: 'p-1213-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['weiwei', 'yipei', 'yuri'], priority: 2 },
-      { id: 'p-1213-keith', name: 'Keith', role: 'fan', targetGirlIds: ['peichen', 'leejuhee', 'ella'], priority: 3 },
-      { id: 'p-1213-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei', 'chayounghyun', 'mega'], priority: 4 },
-      { id: 'p-1213-chu', name: 'Chu', role: 'fan', targetGirlIds: ['leejuhee', 'nicole', 'yipei'], priority: 5 },
-      { id: 'p-1213-xiaya', name: '夏亞', role: 'fan', targetGirlIds: ['weiwei', 'leejuhee', 'yuri'], priority: 6 },
+      { id: 'p-1213-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei', 'mega', 'sinping'], priority: 1 },
+      { id: 'p-1213-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'nicole'], priority: 2 },
+      { id: 'p-1213-chu', name: 'Chu', role: 'fan', targetGirlIds: ['sinping', 'leejuhee', 'yuri'], priority: 3 },
+      { id: 'p-1213-keith', name: 'Keith', role: 'fan', targetGirlIds: ['nicole', 'yipei', 'peichen'], priority: 4 },
+      { id: 'p-1213-xiaya', name: '夏亞', role: 'flex', targetGirlIds: ['weiwei'], priority: 5 },
+      { id: 'p-1213-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping'], priority: 6 },
+      { id: 'p-1213-yoyo', name: 'YoYo', role: 'fan', targetGirlIds: ['leejuhee'], priority: 7 },
+      { id: 'p-1213-luopang', name: '羅胖', role: 'fan', targetGirlIds: ['chayounghyun', 'leejuhee'], priority: 8 },
+    ],
+    lockedSchedule: {
+      'A3-1': ['羅胖', '麥坤', 'Keith', '羅胖', '麥坤'],
+      'A3-18': ['翰翰', 'Keith', '翔翔', '翰翰', 'Keith'],
+      'A3-20': ['麥坤', 'YoYo', 'Chu', '麥坤', 'YoYo'],
+      'A4-22': ['翔翔', '夏亞', '夏亞', '翔翔', '夏亞'],
+      'B3-17': ['夏亞', '羅胖', 'YoYo', '夏亞', '羅胖'],
+      'C3-2': ['Chu', '翰翰', '麥坤', 'Chu', '翰翰'],
+      'C3-4': ['Keith', '翔翔', '翰翰', 'Keith', '翔翔'],
+      'C3-8': ['YoYo', 'Chu', '羅胖', 'YoYo', 'Chu'],
+    },
+    presetNotes: [
+      '第 4 局沿用第 1 局；第 5 局沿用第 2 局（有進行才換位）。',
+      '翔翔與夏亞第 1、4 局交換；夏亞其餘局坐 A4-22。',
+      '每局結束後換位；女孩 10 分換站時，座位不再更動。',
     ],
   },
 };
@@ -89,6 +138,7 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
     localStorage.removeItem(HELD_SEATS_STORAGE_KEY);
     localStorage.removeItem(PARTICIPANTS_STORAGE_KEY);
     localStorage.removeItem(MATCH_ID_STORAGE_KEY);
+    localStorage.removeItem(LOCKED_PRESET_STORAGE_KEY);
     window.location.reload();
   };
 
@@ -200,6 +250,16 @@ export const MainApp: React.FC = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  // 8. 附圖協調鎖定排位狀態（預設開啟，手動修改座位/名單或點擊 AI 策略時自動切換為即時演算法）
+  const [useLockedPreset, setUseLockedPreset] = useState<boolean>(() => {
+    const saved = localStorage.getItem(LOCKED_PRESET_STORAGE_KEY);
+    return saved === null ? true : saved === 'true';
+  });
+
+  useEffect(() => {
+    localStorage.setItem(LOCKED_PRESET_STORAGE_KEY, String(useLockedPreset));
+  }, [useLockedPreset]);
+
   const handleApplyConfig = (newConfig: {
     matchId: string;
     heldSeats: HeldSeat[];
@@ -208,6 +268,32 @@ export const MainApp: React.FC = () => {
     setSelectedMatchId(newConfig.matchId);
     setHeldSeats(newConfig.heldSeats);
     setParticipants(newConfig.participants);
+    setUseLockedPreset(false);
+  };
+
+  // 使用者主動修改座位 / 名單 / 策略時，自動解除附圖鎖定改用即時演算法重算
+  const handleUserSeatsChange = (seats: HeldSeat[]) => {
+    setHeldSeats(seats);
+    setUseLockedPreset(false);
+  };
+
+  const handleUserParticipantsChange = (nextParticipants: Participant[]) => {
+    setParticipants(nextParticipants);
+    setUseLockedPreset(false);
+  };
+
+  const handleSelectMatch = (nextMatchId: string) => {
+    setSelectedMatchId(nextMatchId);
+    const preset = PRESET_CONFIG_BY_MATCH[nextMatchId];
+    if (preset) {
+      setHeldSeats(parseSeatsInput(preset.seatsText));
+      setParticipants(
+        preset.participants.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] }))
+      );
+      setUseLockedPreset(true);
+    } else {
+      setUseLockedPreset(false);
+    }
   };
 
   // 保存至 localStorage
@@ -226,7 +312,7 @@ export const MainApp: React.FC = () => {
     localStorage.setItem(MATCH_ID_STORAGE_KEY, selectedMatchId);
   }, [selectedMatchId]);
 
-  // 載入對應場次之預設座位與人員需求列表（支援 12/12 八人與 12/13 六人）
+  // 載入對應場次之預設座位、人員名單與附圖鎖定排位（支援 12/12 與 12/13）
   const handleLoadSundayCase = () => {
     const targetMatchId = ACTIVE_STATION_ROTATION_SCHEDULES.some(
       (m) => m.matchId === selectedMatchId
@@ -239,6 +325,7 @@ export const MainApp: React.FC = () => {
     setParticipants(
       preset.participants.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] }))
     );
+    setUseLockedPreset(Boolean(PRESET_CONFIG_BY_MATCH[targetMatchId]));
   };
 
   // 目前場次資料
@@ -264,6 +351,11 @@ export const MainApp: React.FC = () => {
   // 排位策略模式（預設平衡推薦，支援一鍵對比極致視野與佛系少換位）
   const [strategy, setStrategy] = useState<SolverStrategy>('balanced');
 
+  const handleUserStrategyChange = (nextStrategy: SolverStrategy) => {
+    setStrategy(nextStrategy);
+    setUseLockedPreset(false);
+  };
+
   // 即時計算三種排位策略之全場 5 局解，供即時對比換位次數與最低分
   const strategyPlans: Record<SolverStrategy, FullMatchPlanResult> = useMemo(() => {
     return {
@@ -273,7 +365,23 @@ export const MainApp: React.FC = () => {
     };
   }, [currentMatch, heldSeats, participants]);
 
-  const planResult = strategyPlans[strategy];
+  // 當前場次是否存在附圖確認協調版
+  const activeMatchPreset = PRESET_CONFIG_BY_MATCH[currentMatch.matchId];
+
+  const lockedPresetPlan = useMemo(() => {
+    if (!activeMatchPreset) return null;
+    return buildLockedPresetPlan(
+      currentMatch,
+      parseSeatsInput(activeMatchPreset.seatsText),
+      activeMatchPreset.participants,
+      activeMatchPreset.lockedSchedule,
+      activeMatchPreset.presetTitle,
+      activeMatchPreset.presetNotes
+    );
+  }, [currentMatch, activeMatchPreset]);
+
+  const planResult =
+    useLockedPreset && lockedPresetPlan ? lockedPresetPlan : strategyPlans[strategy];
 
   // 生成全隊排班高清圖卡
   const handleGenerateGroupCard = async () => {
@@ -359,7 +467,7 @@ export const MainApp: React.FC = () => {
                 <select
                   aria-label="選擇賽事場次"
                   value={selectedMatchId}
-                  onChange={(e) => setSelectedMatchId(e.target.value)}
+                  onChange={(e) => handleSelectMatch(e.target.value)}
                   className={`rounded-xl border px-3 py-1.5 text-sm font-bold transition-[background-color,border-color,color] duration-200 focus:border-[#5ECBC0] focus:outline-none ${
                     isScrolled
                       ? 'border-[#161A36]/15 bg-[#EAF3F1] text-[#161A36]'
@@ -436,7 +544,7 @@ export const MainApp: React.FC = () => {
               <select
                 aria-label="選擇賽事場次"
                 value={selectedMatchId}
-                onChange={(e) => setSelectedMatchId(e.target.value)}
+                onChange={(e) => handleSelectMatch(e.target.value)}
                 className={`w-full bg-transparent text-xs font-bold focus:outline-none ${
                   isScrolled ? 'text-[#161A36]' : 'text-white'
                 }`}
@@ -465,13 +573,13 @@ export const MainApp: React.FC = () => {
           {/* 步驟一：手邊持有座位設定 */}
           <SeatSelectorSection
             heldSeats={heldSeats}
-            onSeatsChange={setHeldSeats}
+            onSeatsChange={handleUserSeatsChange}
           />
 
           {/* 步驟二：參與者名單與女孩偏好 */}
           <ParticipantsSection
             participants={participants}
-            onParticipantsChange={setParticipants}
+            onParticipantsChange={handleUserParticipantsChange}
             attendingMemberIds={attendingMemberIds}
             onLoadSundayCase={handleLoadSundayCase}
           />
@@ -482,8 +590,11 @@ export const MainApp: React.FC = () => {
           <PlanResultsSection
             planResult={planResult}
             strategy={strategy}
-            onStrategyChange={setStrategy}
+            onStrategyChange={handleUserStrategyChange}
             strategyPlans={strategyPlans}
+            hasLockedPreset={Boolean(lockedPresetPlan)}
+            isUsingLockedPreset={Boolean(useLockedPreset && lockedPresetPlan)}
+            onUseLockedPreset={handleLoadSundayCase}
             onGenerateImageCard={handleGenerateGroupCard}
             onGenerateIndividualCard={handleGenerateIndividualCard}
             isGeneratingImage={isGeneratingCard}

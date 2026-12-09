@@ -20,13 +20,19 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
   const [textInput, setTextInput] = useState('');
   const [activeZoneTab, setActiveZoneTab] = useState<AceZoneId>('B');
 
-  const heldSeatKeys = new Set(heldSeats.map((s) => s.key));
+  // 依 zone-seat 對應看台格是否已選取（同時支援帶排數如 A3-20 / A4-22 與無排數如 A-20）
+  const heldZoneSeatSet = new Set(heldSeats.map((s) => `${s.zone}-${s.seat}`));
+
+  const removeSeatByKey = (key: string) => {
+    onSeatsChange(heldSeats.filter((s) => s.key !== key));
+  };
 
   const toggleSeat = (zone: AceZoneId, seatNum: number) => {
-    const key = `${zone}-${seatNum}`;
-    if (heldSeatKeys.has(key)) {
-      onSeatsChange(heldSeats.filter((s) => s.key !== key));
+    const existing = heldSeats.filter((s) => s.zone === zone && s.seat === seatNum);
+    if (existing.length > 0) {
+      onSeatsChange(heldSeats.filter((s) => !(s.zone === zone && s.seat === seatNum)));
     } else {
+      const key = `${zone}-${seatNum}`;
       const newSeat: HeldSeat = {
         zone,
         seat: seatNum,
@@ -35,6 +41,9 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
       };
       const updated = [...heldSeats, newSeat].sort((a, b) => {
         if (a.zone !== b.zone) return a.zone.localeCompare(b.zone);
+        const rowA = a.row ?? 0;
+        const rowB = b.row ?? 0;
+        if (rowA !== rowB) return rowA - rowB;
         return a.seat - b.seat;
       });
       onSeatsChange(updated);
@@ -128,7 +137,7 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder="例如輸入：A5, B12, C19, C2（支援逗號或空格分隔）"
+            placeholder="例如輸入：A3-20, A4-22, B3-17, C3-4（支援排數與逗號分隔）"
             className="flex-1 rounded-xl border border-[#212047]/20 bg-white px-3.5 py-2 text-sm text-[#212047] placeholder:text-gray-400 focus:border-[#5ECBC0] focus:ring-2 focus:ring-[#5ECBC0]/20 focus:outline-none"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -156,9 +165,9 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
               <button
                 key={s.key}
                 type="button"
-                onClick={() => toggleSeat(s.zone, s.seat)}
+                onClick={() => removeSeatByKey(s.key)}
                 title="點擊移除此座位"
-                className="group inline-flex items-center gap-1.5 rounded-lg bg-[#212047] px-2.5 py-1 text-xs font-bold text-white transition-all hover:bg-red-600"
+                className="group inline-flex items-center gap-1.5 rounded-lg bg-[#212047] px-2.5 py-1 font-mono-num text-xs font-bold text-white transition-colors duration-200 hover:bg-red-600"
               >
                 <span>{s.label}</span>
                 <span className="text-white/60 group-hover:text-white">✕</span>
@@ -243,7 +252,7 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
                 <div className={`grid ${grp.cols} gap-1.5`}>
                   {grp.seats.map((seatNum) => {
                     const key = `${activeZoneTab}-${seatNum}`;
-                    const isSelected = heldSeatKeys.has(key);
+                    const isSelected = heldZoneSeatSet.has(key);
                     return (
                       <button
                         key={key}
@@ -269,7 +278,7 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
           <div className="mt-3 hidden sm:grid sm:grid-cols-12 gap-1.5">
             {Array.from({ length: 24 }, (_, i) => 24 - i).map((seatNum) => {
               const key = `${activeZoneTab}-${seatNum}`;
-              const isSelected = heldSeatKeys.has(key);
+              const isSelected = heldZoneSeatSet.has(key);
               return (
                 <button
                   key={key}

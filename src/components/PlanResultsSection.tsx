@@ -621,11 +621,177 @@ const VisualSeatRadarCard: React.FC<{
   );
 };
 
+/**
+ * 依據參與者姓名回傳穩定高對比專屬代表色（對齊附圖色感並具備 WCAG AA 可讀性）
+ */
+export function getParticipantDisplayColor(name: string): string {
+  const fixedMap: Record<string, string> = {
+    麥坤: '#B45309',
+    Keith: '#1D4ED8',
+    Chu: '#0F766E',
+    翔翔: '#A21CAF',
+    阿傑: '#6D28D9',
+    車車站姐: '#991B1B',
+    翰翰: '#15803D',
+    羅胖: '#5B21B6',
+    YoYo: '#DC2626',
+    仲廷朋友: '#475569',
+    夏亞: '#475569',
+  };
+  if (fixedMap[name]) return fixedMap[name];
+  const palette = [
+    '#1D4ED8',
+    '#0F766E',
+    '#B45309',
+    '#A21CAF',
+    '#15803D',
+    '#991B1B',
+    '#6D28D9',
+    '#0369A1',
+  ];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return palette[Math.abs(hash) % palette.length];
+}
+
+/**
+ * 附圖風格「座位 × 5 局」五局換位指示總表（支援點擊任一成員直達個人 5 局雷達攻略）
+ */
+const FiveSetMatrixTable: React.FC<{
+  planResult: FullMatchPlanResult;
+  onSelectParticipant: (participantId: string) => void;
+}> = ({ planResult, onSelectParticipant }) => {
+  const { heldSeats, sets, match, isLockedPreset, presetTitle, presetNotes } = planResult;
+  if (heldSeats.length === 0 || sets.length === 0) return null;
+
+  const dateShort = match.dateLabel.split(' ')[0] || match.dateLabel;
+  const headerTitle =
+    presetTitle ||
+    `${dateShort}｜五局換位指示表（${planResult.participants.length} 人 · ${STRATEGY_CONFIGS[planResult.strategy].label}）`;
+
+  const hasToolVacancy = sets.some((s) => s.unassignedSeats.length > 0);
+  const defaultNotes = [
+    '每局結束後換位；女孩破 10 分換站時，座位不再更動。',
+    hasToolVacancy
+      ? '工具人空位為本局無人使用之可調度席位；點擊任一成員姓名可檢視個人 5 局雷達攻略。'
+      : '點擊任一成員姓名可直接切換檢視其個人 5 局視角雷達與攻略圖卡。',
+  ];
+  const notes = presetNotes && presetNotes.length > 0 ? presetNotes : defaultNotes;
+
+  const getSeatZoneBg = (zone: string) => {
+    if (zone === 'A') return 'bg-[#EAF2FC] text-[#162A56]';
+    if (zone === 'B') return 'bg-[#E9F6EE] text-[#14432C]';
+    return 'bg-[#FEF3E2] text-[#6B3A0E]';
+  };
+
+  return (
+    <div className="mt-5 overflow-hidden rounded-2xl border border-[#161A36]/12 bg-[#FAFCFB] shadow-sm">
+      {/* 深海藍場館表頭 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#162A56] px-4 py-3.5 text-white sm:px-5">
+        <div>
+          <h3 className="text-base font-black tracking-tight sm:text-lg">{headerTitle}</h3>
+          <p className="mt-0.5 text-xs text-[#C7D7EA]">
+            {isLockedPreset
+              ? '目前顯示附圖協調確認版排位（修改座位、名單或點選上方策略即可改為 AI 即時演算）'
+              : '由多起點 5 局聯合演算法即時計算（優先滿足前 3 局至少 2 局志願與單推緊跟）'}
+          </p>
+        </div>
+        <span className="font-mono-num text-xs font-bold text-[#7ADAD0]">
+          共 {heldSeats.length} 席 · {planResult.participants.length} 人
+        </span>
+      </div>
+
+      {/* 橫向可滑動響應式矩陣表 */}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[540px] border-collapse text-center">
+          <thead>
+            <tr className="bg-[#1F3A6D] text-xs font-black text-white sm:text-sm">
+              <th className="w-24 border-r border-white/15 px-3 py-2.5 sm:w-28">座位</th>
+              {sets.map((s) => (
+                <th key={s.setKey} className="border-r border-white/15 px-2.5 py-2.5 last:border-r-0">
+                  <span>{s.setShortLabel}</span>
+                  {!s.isGuaranteedSet && (
+                    <span className="ml-1 text-[11px] font-medium text-[#BFD4EE]">(延)</span>
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#161A36]/10 text-sm">
+            {heldSeats.map((seat) => (
+              <tr
+                key={seat.key}
+                className="bg-white transition-colors duration-150 hover:bg-[#F4FAF8]"
+              >
+                <td
+                  className={`border-r border-[#161A36]/10 px-3 py-2.5 font-mono-num text-sm font-black whitespace-nowrap ${getSeatZoneBg(
+                    seat.zone
+                  )}`}
+                >
+                  {seat.label}
+                </td>
+                {sets.map((setRes) => {
+                  const assigned = setRes.assignments.find(
+                    (a) => a.assignedSeat?.key === seat.key
+                  );
+                  if (!assigned) {
+                    return (
+                      <td
+                        key={`${seat.key}-${setRes.setKey}`}
+                        className="border-r border-[#161A36]/8 px-2 py-2.5 text-xs font-semibold text-[#64748B] last:border-r-0"
+                      >
+                        工具人空位
+                      </td>
+                    );
+                  }
+                  const color = getParticipantDisplayColor(assigned.participantName);
+                  return (
+                    <td
+                      key={`${seat.key}-${setRes.setKey}`}
+                      className="border-r border-[#161A36]/8 px-2 py-2 last:border-r-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectParticipant(assigned.participantId)}
+                        title={`點擊檢視 ${assigned.participantName} 的個人 5 局雷達（本局正前：${
+                          assigned.frontGirlAfter10?.name || assigned.frontGirlInit?.name || '無'
+                        }）`}
+                        className="inline-flex items-center justify-center rounded-lg px-2 py-1 text-sm font-black transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[#161A36]/5"
+                        style={{ color }}
+                      >
+                        {assigned.participantName}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 底部規則說明列 */}
+      <div className="border-t border-[#161A36]/10 bg-[#F3F6FA] px-4 py-3 text-xs leading-relaxed text-[#334155] sm:px-5">
+        <ul className="space-y-0.5 font-medium">
+          {notes.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+};
+
 interface PlanResultsSectionProps {
   planResult: FullMatchPlanResult;
   strategy: SolverStrategy;
   onStrategyChange: (strategy: SolverStrategy) => void;
   strategyPlans: Record<SolverStrategy, FullMatchPlanResult>;
+  hasLockedPreset?: boolean;
+  isUsingLockedPreset?: boolean;
+  onUseLockedPreset?: () => void;
   onGenerateImageCard: () => void;
   onGenerateIndividualCard: (participantId: string) => void;
   isGeneratingImage: boolean;
@@ -636,6 +802,9 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
   strategy,
   onStrategyChange,
   strategyPlans,
+  hasLockedPreset,
+  isUsingLockedPreset,
+  onUseLockedPreset,
   onGenerateImageCard,
   onGenerateIndividualCard,
   isGeneratingImage,
@@ -775,53 +944,59 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
 
       {hasSeats && hasParticipants && (
         <>
-          {/* 排位策略模式切換列（即時對比總換位次數、前 3 局保底與全員最低分） */}
-          <div className="mt-5 rounded-2xl border border-[#212047]/10 bg-[#F4FAF8] p-3.5 sm:p-4">
+          {/* 排位策略模式切換列（支援附圖確認版與升級後 5 局聯合演算即時對比） */}
+          <div className="mt-5 rounded-2xl border border-[#161A36]/10 bg-[#EAF3F1]/65 p-3.5 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black text-[#212047]">
-                排位策略模式切換（5 局精確匈牙利全域聯合求解）：
+              <span className="text-sm font-black text-[#161A36]">
+                排位模式與演算法對比
               </span>
-              <span className="text-[11px] font-medium text-[#212047]/65">
-                {STRATEGY_CONFIGS[strategy].description}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {hasLockedPreset && onUseLockedPreset && (
+                  <button
+                    type="button"
+                    onClick={onUseLockedPreset}
+                    className={`rounded-xl px-3 py-1 text-xs font-black transition-[background-color,color] duration-200 ${
+                      isUsingLockedPreset
+                        ? 'bg-[#162A56] text-[#7ADAD0] shadow-xs'
+                        : 'bg-white text-[#161A36] ring-1 ring-[#161A36]/15 hover:bg-[#162A56] hover:text-white'
+                    }`}
+                  >
+                    {isUsingLockedPreset ? '目前：附圖協調確認版' : '切回附圖協調確認版'}
+                  </button>
+                )}
+                <span className="text-xs font-medium text-[#525B7A]">
+                  {isUsingLockedPreset
+                    ? '點選下方任一策略可改以升級演算法即時重算'
+                    : STRATEGY_CONFIGS[strategy].description}
+                </span>
+              </div>
             </div>
             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(['balanced', 'max_view', 'min_moves'] as SolverStrategy[]).map((modeKey) => {
                 const cfg = STRATEGY_CONFIGS[modeKey];
                 const summary = strategyPlans[modeKey]?.goldenSummary;
-                const isActive = strategy === modeKey;
+                const isActive = !isUsingLockedPreset && strategy === modeKey;
                 return (
                   <button
                     key={modeKey}
                     type="button"
                     onClick={() => onStrategyChange(modeKey)}
-                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
+                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-[background-color,border-color,color] duration-200 ${
                       isActive
-                        ? 'border-[#212047] bg-[#212047] text-white shadow-sm ring-2 ring-[#5ECBC0]/60'
-                        : 'border-[#212047]/15 bg-white text-[#212047] hover:border-[#5BAE84] hover:bg-[#E6F5F1]/60'
+                        ? 'border-[#161A36] bg-[#161A36] text-white shadow-sm ring-2 ring-[#5ECBC0]/60'
+                        : 'border-[#161A36]/12 bg-white text-[#161A36] hover:border-[#2AB7A9] hover:bg-[#F4FAF8]'
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="text-xs font-black">
                         {cfg.label}
-                        {modeKey === 'balanced' && (
-                          <span
-                            className={`ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-black ${
-                              isActive
-                                ? 'bg-[#5ECBC0] text-[#212047]'
-                                : 'bg-[#E6F5F1] text-[#3F8E67]'
-                            }`}
-                          >
-                            預設
-                          </span>
-                        )}
                       </span>
                       {summary && (
                         <span
-                          className={`rounded-md px-1.5 py-0.5 font-mono-num text-[10px] font-black ${
+                          className={`rounded-md px-1.5 py-0.5 font-mono-num text-[11px] font-black ${
                             isActive
-                              ? 'bg-white/15 text-[#E2B855]'
-                              : 'bg-[#F4FAF8] text-[#212047]/80'
+                              ? 'bg-white/15 text-[#E6B64E]'
+                              : 'bg-[#EAF3F1] text-[#161A36]/80'
                           }`}
                         >
                           換位 {summary.totalMoves} 次
@@ -830,17 +1005,15 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                     </div>
                     {summary && (
                       <div
-                        className={`flex flex-wrap items-center gap-2 text-[11px] font-bold ${
-                          isActive ? 'text-white/85' : 'text-[#212047]/70'
+                        className={`flex flex-wrap items-center gap-1.5 font-mono-num text-xs font-bold ${
+                          isActive ? 'text-white/85' : 'text-[#525B7A]'
                         }`}
                       >
                         <span>
-                          前 3 局保底：{summary.coreAchievedCount}/{summary.eligibleFanCount}
+                          前 3 局 ≥2 局：{summary.coreTwoSatisfiedCount ?? summary.coreAchievedCount}/{summary.eligibleFanCount}
                         </span>
                         <span>·</span>
-                        <span>全員最低：{summary.minFinalScore} 分</span>
-                        <span>·</span>
-                        <span>均分：{summary.avgFinalScore}</span>
+                        <span>最低 {summary.minFinalScore} 分</span>
                       </div>
                     )}
                   </button>
@@ -853,17 +1026,17 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
           {viewMode === 'group' && (
             <div className="mt-5">
               {/* 操作與篩選工具列 */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F4FAF8] p-3 ring-1 ring-[#5BAE84]/20 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#EAF3F1]/70 p-3 sm:p-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-[#212047]">局數切換：</span>
-                  <div className="inline-flex flex-wrap rounded-xl bg-white p-1 ring-1 ring-[#212047]/10">
+                  <span className="text-xs font-bold text-[#161A36]">局數檢視：</span>
+                  <div className="inline-flex flex-wrap rounded-xl bg-white p-1 ring-1 ring-[#161A36]/10">
                     <button
                       type="button"
                       onClick={() => setActiveSetKey('all')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-[background-color,color] duration-200 ${
                         activeSetKey === 'all'
-                          ? 'bg-[#212047] text-white shadow-xs'
-                          : 'text-[#212047]/70 hover:text-[#212047]'
+                          ? 'bg-[#161A36] text-white shadow-xs'
+                          : 'text-[#525B7A] hover:text-[#161A36]'
                       }`}
                     >
                       全場 5 局總覽
@@ -873,10 +1046,10 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                         key={s.setKey}
                         type="button"
                         onClick={() => setActiveSetKey(s.setKey)}
-                        className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all ${
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition-[background-color,color] duration-200 ${
                           activeSetKey === s.setKey
-                            ? 'bg-[#212047] text-white shadow-xs'
-                            : 'text-[#212047]/70 hover:text-[#212047]'
+                            ? 'bg-[#161A36] text-white shadow-xs'
+                            : 'text-[#525B7A] hover:text-[#161A36]'
                         }`}
                       >
                         {s.setShortLabel}
@@ -892,47 +1065,56 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyGroupText}
-                    className="rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-[#212047] ring-1 ring-[#5BAE84]/35 transition-all hover:bg-[#E6F5F1]"
+                    className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#161A36] ring-1 ring-[#161A36]/15 transition-colors duration-200 hover:bg-[#EAF3F1]"
                   >
-                    {copyTextSuccess ? '已複製 LINE 文字！' : '複製全隊 LINE 排班表'}
+                    {copyTextSuccess ? '已複製 LINE 文字' : '複製 LINE 文字'}
                   </button>
                   <button
                     type="button"
                     onClick={onGenerateImageCard}
                     disabled={isGeneratingImage}
-                    className="flex items-center gap-1.5 rounded-full bg-[#212047] px-4 py-1.5 text-xs font-black text-white shadow-xs transition-all hover:bg-[#2b2a5c]"
+                    className="flex items-center gap-1.5 rounded-xl bg-[#161A36] px-4 py-2 text-xs font-black text-white shadow-xs transition-colors duration-200 hover:bg-[#232952]"
                   >
                     {isGeneratingImage && (
                       <div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
                     )}
-                    <span>生成全隊排班圖卡</span>
+                    <span>匯出五局換位指示圖</span>
                   </button>
                 </div>
               </div>
+
+              {/* 附圖風格「座位 × 5 局」五局換位指示總表 */}
+              <FiveSetMatrixTable
+                planResult={planResult}
+                onSelectParticipant={(pId) => {
+                  setSelectedParticipantId(pId);
+                  setViewMode('individual');
+                }}
+              />
 
               {/* 精簡版全場狀態摘要列 */}
               {planResult.goldenSummary && planResult.goldenSummary.eligibleFanCount > 0 && (
                 <div
                   className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-bold ${
-                    planResult.goldenSummary.missingGoldenParticipantNames.length === 0 &&
-                    planResult.goldenSummary.extendedOnlyParticipantNames.length === 0
+                    (planResult.goldenSummary.coreTwoSatisfiedCount ?? 0) >=
+                    planResult.goldenSummary.eligibleFanCount
                       ? 'border-emerald-300 bg-emerald-50/80 text-emerald-900'
                       : 'border-amber-300 bg-amber-50/90 text-amber-950'
                   }`}
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-black text-white ${
-                        planResult.goldenSummary.missingGoldenParticipantNames.length === 0 &&
-                        planResult.goldenSummary.extendedOnlyParticipantNames.length === 0
-                          ? 'bg-[#5BAE84]'
+                      className={`rounded-md px-2 py-0.5 font-mono-num text-[11px] font-black text-white ${
+                        (planResult.goldenSummary.coreTwoSatisfiedCount ?? 0) >=
+                        planResult.goldenSummary.eligibleFanCount
+                          ? 'bg-[#2AB7A9]'
                           : 'bg-amber-600'
                       }`}
                     >
-                      前 3 局保底 {planResult.goldenSummary.coreAchievedCount}/{planResult.goldenSummary.eligibleFanCount}
+                      前 3 局 ≥2 局滿足 {planResult.goldenSummary.coreTwoSatisfiedCount ?? planResult.goldenSummary.coreAchievedCount}/{planResult.goldenSummary.eligibleFanCount}
                     </span>
-                    <span className="font-mono-num text-[11px] text-[#212047]/80">
-                      總換位 {planResult.goldenSummary.totalMoves} 次 · 最低 {planResult.goldenSummary.minFinalScore} 分
+                    <span className="font-mono-num text-[11px] text-[#161A36]/80">
+                      3/3 全滿 {planResult.goldenSummary.coreThreeSatisfiedCount ?? 0} 人 · 總換位 {planResult.goldenSummary.totalMoves} 次 · 最低 {planResult.goldenSummary.minFinalScore} 分
                     </span>
                   </div>
                   {(planResult.goldenSummary.extendedOnlyParticipantNames.length > 0 ||
@@ -945,7 +1127,7 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                       )}
                       {planResult.goldenSummary.missingGoldenParticipantNames.length > 0 && (
                         <span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-700">
-                          未達標：{planResult.goldenSummary.missingGoldenParticipantNames.join('、')}
+                          首推未進正前：{planResult.goldenSummary.missingGoldenParticipantNames.join('、')}
                         </span>
                       )}
                     </div>

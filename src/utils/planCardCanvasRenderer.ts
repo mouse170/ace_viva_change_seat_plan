@@ -1,5 +1,4 @@
-import { type FullMatchPlanResult } from './seatPlannerEngine';
-import { MEMBERS } from '../data/members';
+import { type FullMatchPlanResult, STRATEGY_CONFIGS } from './seatPlannerEngine';
 
 /**
  * 載入圖片快取輔助函式
@@ -108,295 +107,210 @@ function drawCircularAvatar(
   ctx.restore();
 }
 
+function getCanvasParticipantColor(name: string): string {
+  const fixedMap: Record<string, string> = {
+    麥坤: '#B45309',
+    Keith: '#1D4ED8',
+    Chu: '#0F766E',
+    翔翔: '#A21CAF',
+    阿傑: '#6D28D9',
+    車車站姐: '#991B1B',
+    翰翰: '#15803D',
+    羅胖: '#5B21B6',
+    YoYo: '#DC2626',
+    仲廷朋友: '#475569',
+    夏亞: '#475569',
+  };
+  if (fixedMap[name]) return fixedMap[name];
+  const palette = ['#1D4ED8', '#0F766E', '#B45309', '#A21CAF', '#15803D', '#991B1B', '#6D28D9'];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return palette[Math.abs(hash) % palette.length];
+}
+
 /**
- * 核心渲染器：將整場換位排班結果輸出為 Canvas Data URL
+ * 核心渲染器：輸出附圖風格「座位 × 5 局」高解析五局換位指示圖（1200px 寬）
  */
 export async function renderFullMatchPlanCard(
   planResult: FullMatchPlanResult
 ): Promise<string> {
-  // 預先載入所有相關女孩的頭像圖片
-  const avatarPromises: Promise<any>[] = [];
-  MEMBERS.forEach((m) => {
-    avatarPromises.push(preloadImage(`./images/avatars/${m.id}.jpg`));
-    avatarPromises.push(preloadImage(`./images/members/${m.id}.jpg`));
-  });
-  await Promise.all(avatarPromises);
-
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Cannot get 2d context');
 
-  // 計算圖卡動態高度
-  const cardWidth = 1080; // 高解析度標準寬度
-  const headerHeight = 220;
-  const heldSeatsBarHeight = 90;
-  const numSets = planResult.sets.length;
-  const numParticipants = planResult.participants.length;
+  const cardWidth = 1200;
+  const headerH = 156;
+  const tableTopPad = 36;
+  const tableHeaderH = 62;
+  const rowH = 64;
+  const seatCount = Math.max(1, planResult.heldSeats.length);
+  const tableH = tableHeaderH + seatCount * rowH;
 
-  // 每個局數區塊高度：標題 55 + 每位參與者卡片 105 + 底部空位/尺標 50 + 間距 25
-  const singleParticipantCardHeight = 105;
-  const setPanelHeight = 70 + numParticipants * singleParticipantCardHeight + 50;
-  const footerHeight = 140;
-
-  const totalHeight = headerHeight + heldSeatsBarHeight + numSets * (setPanelHeight + 25) + footerHeight;
+  const hasToolVacancy = planResult.sets.some((s) => s.unassignedSeats.length > 0);
+  const notes =
+    planResult.presetNotes && planResult.presetNotes.length > 0
+      ? planResult.presetNotes
+      : [
+          '每局結束後換位；女孩破 10 分換站時，座位不再更動。',
+          hasToolVacancy
+            ? '工具人空位為本局無人使用之可調度席位。'
+            : '前 3 局優先滿足每人至少 2 局志願，第 4、5 局視賽況進行。',
+        ];
+  const notesBlockH = 36 + notes.length * 30 + 36;
+  const totalHeight = headerH + tableTopPad + tableH + notesBlockH;
 
   canvas.width = cardWidth;
   canvas.height = totalHeight;
 
-  // 背景：優雅深海藍灰漸層
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, totalHeight);
-  bgGrad.addColorStop(0, '#191838');
-  bgGrad.addColorStop(0.15, '#212047');
-  bgGrad.addColorStop(0.85, '#212047');
-  bgGrad.addColorStop(1, '#161530');
-  ctx.fillStyle = bgGrad;
+  // 整體柔和冰灰底色（對齊附圖清晰明亮版面）
+  ctx.fillStyle = '#F2F5FA';
   ctx.fillRect(0, 0, cardWidth, totalHeight);
 
-  // 頂部金屬薄荷綠裝飾光條
-  const glowGrad = ctx.createLinearGradient(0, 0, cardWidth, 0);
-  glowGrad.addColorStop(0, '#5ECBC0');
-  glowGrad.addColorStop(0.5, '#5BAE84');
-  glowGrad.addColorStop(1, '#E2B855');
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(0, 0, cardWidth, 8);
+  // 1. 深海藍頂部主標列
+  ctx.fillStyle = '#153160';
+  ctx.fillRect(0, 0, cardWidth, headerH);
 
-  // 1. Header 區塊
-  let curY = 45;
+  const dateShort = planResult.match.dateLabel.split(' ')[0] || planResult.match.dateLabel;
+  let mainTitle = `${dateShort}｜五局換位指示圖`;
+  let subTitle = `${planResult.participants.length} 人座位安排 · ${STRATEGY_CONFIGS[planResult.strategy].label}`;
+  if (planResult.presetTitle) {
+    const parts = planResult.presetTitle.split('（');
+    mainTitle = parts[0];
+    subTitle = parts[1] ? parts[1].replace(/）$/, '') : subTitle;
+  }
+
   ctx.save();
-  // 標籤
-  drawRoundedRect(ctx, 40, curY, 260, 32, 16, 'rgba(94, 203, 192, 0.16)', '#5ECBC0', 1.5);
-  ctx.fillStyle = '#7ADAD0';
-  ctx.font = 'bold 14px "JetBrains Mono", sans-serif';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 44px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('ACE VIVA · SEAT SHIFT PLAN', 170, curY + 16);
+  ctx.fillText(mainTitle, cardWidth / 2, 62);
 
+  ctx.fillStyle = '#DBE7F7';
+  ctx.font = '700 24px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
+  ctx.fillText(subTitle, cardWidth / 2, 114);
+  ctx.restore();
+
+  // 2. 座位 × 5 局矩陣表
+  const marginX = 36;
+  const tableW = cardWidth - marginX * 2;
+  const tableX = marginX;
+  const tableY = headerH + tableTopPad;
+
+  const seatColW = 190;
+  const setCount = planResult.sets.length || 5;
+  const setColW = (tableW - seatColW) / setCount;
+
+  // 表格底色與外框
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 36px "Noto Sans TC", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('連莊女孩主場換位排班表', 40, curY + 75);
+  ctx.fillRect(tableX, tableY, tableW, tableH);
 
-  ctx.fillStyle = '#E2B855';
-  ctx.font = 'bold 20px "Noto Sans TC", sans-serif';
-  ctx.fillText(`${planResult.match.dateLabel} · vs ${planResult.match.opponent}（${planResult.match.themeName}）`, 40, curY + 112);
+  // 表頭底色
+  ctx.fillStyle = '#1A386A';
+  ctx.fillRect(tableX, tableY, tableW, tableHeaderH);
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-  ctx.font = '500 15px "Noto Sans TC", sans-serif';
-  ctx.fillText(`臺中市國立臺灣體育運動大學體育館 · 2F ACE 集氣區觀眾第一視角`, 40, curY + 140);
-  ctx.restore();
-
-  // 2. 手邊持有座位列
-  curY = headerHeight;
-  drawRoundedRect(ctx, 40, curY, cardWidth - 80, 68, 16, 'rgba(255, 255, 255, 0.06)', 'rgba(94, 203, 192, 0.3)', 1);
+  // 表頭文字
   ctx.save();
-  ctx.fillStyle = '#5ECBC0';
-  ctx.font = 'bold 15px "Noto Sans TC", sans-serif';
-  ctx.textAlign = 'left';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 24px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`手邊持有席位（共 ${planResult.heldSeats.length} 席）：`, 60, curY + 34);
+  ctx.fillText('座位', tableX + seatColW / 2, tableY + tableHeaderH / 2);
 
-  // 繪製座位標籤膠囊
-  let seatBadgeX = 270;
-  for (const s of planResult.heldSeats) {
-    if (seatBadgeX > cardWidth - 140) break;
-    const badgeW = 92;
-    drawRoundedRect(ctx, seatBadgeX, curY + 18, badgeW, 32, 8, '#212047', '#5BAE84', 1.5);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 14px "JetBrains Mono", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(s.label, seatBadgeX + badgeW / 2, curY + 34);
-    seatBadgeX += badgeW + 10;
-  }
+  planResult.sets.forEach((s, idx) => {
+    const colCenterX = tableX + seatColW + idx * setColW + setColW / 2;
+    ctx.fillText(s.setShortLabel.replace(/\s+/g, ''), colCenterX, tableY + tableHeaderH / 2);
+  });
   ctx.restore();
 
-  // 3. 各局換位分配面板
-  curY += heldSeatsBarHeight;
+  // 各席位資料列
+  planResult.heldSeats.forEach((seat, rIdx) => {
+    const y = tableY + tableHeaderH + rIdx * rowH;
 
-  for (let sIdx = 0; sIdx < planResult.sets.length; sIdx++) {
-    const setResult = planResult.sets[sIdx];
-    const panelY = curY;
-    const panelW = cardWidth - 80;
-    const currentPanelH = 70 + setResult.assignments.length * singleParticipantCardHeight + 50;
+    // 左欄區域淡色底
+    const zoneBg =
+      seat.zone === 'A' ? '#EAF2FC' : seat.zone === 'B' ? '#E9F6EE' : '#FEF3E2';
+    ctx.fillStyle = zoneBg;
+    ctx.fillRect(tableX, y, seatColW, rowH);
 
-    // 面板背景
-    drawRoundedRect(ctx, 40, panelY, panelW, currentPanelH, 20, 'rgba(255, 255, 255, 0.05)', 'rgba(255, 255, 255, 0.12)', 1.5);
-
-    // 局數標題列（前 3 局必打局翡翠綠，第 4–5 延長局灰藍）
+    // 座位文字
     ctx.save();
-    drawRoundedRect(
-      ctx,
-      55,
-      panelY + 18,
-      140,
-      36,
-      10,
-      setResult.isGuaranteedSet ? '#5BAE84' : '#64748B',
-      undefined,
-      0
-    );
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '900 18px "Noto Sans TC", sans-serif';
+    ctx.fillStyle = '#142646';
+    ctx.font = '900 24px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(setResult.setShortLabel, 125, panelY + 36);
+    ctx.fillText(seat.label, tableX + seatColW / 2, y + rowH / 2);
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`（${setResult.setLabel} 換位分配結果）`, 210, panelY + 36);
-    ctx.restore();
-
-    // 參與者卡片清單
-    let cardY = panelY + 70;
-    for (const a of setResult.assignments) {
-      const isMoved = a.needsMoveFromPrevSet;
-      // 參與者小卡背景
-      drawRoundedRect(
-        ctx,
-        55,
-        cardY,
-        panelW - 30,
-        92,
-        14,
-        isMoved ? 'rgba(226, 184, 85, 0.08)' : 'rgba(33, 32, 71, 0.65)',
-        isMoved ? '#E2B855' : 'rgba(94, 203, 192, 0.25)',
-        isMoved ? 2 : 1
-      );
-
-      // (A) 參與者姓名與座位
-      ctx.save();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 20px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(a.participantName, 75, cardY + 16);
-
-      // 分配到的座位號大標記
-      if (a.assignedSeat) {
-        drawRoundedRect(ctx, 75, cardY + 48, 120, 30, 8, '#5ECBC0', undefined, 0);
-        ctx.fillStyle = '#212047';
-        ctx.font = '900 16px "JetBrains Mono", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(a.assignedSeat.label, 135, cardY + 63);
+    // 5 局格線與人員姓名
+    planResult.sets.forEach((setRes, sIdx) => {
+      const cellX = tableX + seatColW + sIdx * setColW;
+      const assigned = setRes.assignments.find((a) => a.assignedSeat?.key === seat.key);
+      if (assigned) {
+        ctx.fillStyle = getCanvasParticipantColor(assigned.participantName);
+        ctx.font = '900 24px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
+        ctx.fillText(assigned.participantName, cellX + setColW / 2, y + rowH / 2);
       } else {
-        drawRoundedRect(ctx, 75, cardY + 48, 120, 30, 8, 'rgba(255,255,255,0.2)', undefined, 0);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('候補 / 無席', 135, cardY + 63);
+        ctx.fillStyle = '#6B7280';
+        ctx.font = '700 20px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
+        ctx.fillText('工具人空位', cellX + setColW / 2, y + rowH / 2);
       }
-      ctx.restore();
+    });
+    ctx.restore();
+  });
 
-      // (B) 心儀女孩資訊與頭像
-      const avatarX = 250;
-      const avatarY = cardY + 46;
-      const avatarRadius = 28;
-      const girlAvatarImg = imageCache.get(`./images/avatars/${a.targetGirl.id}.jpg`) || null;
-      drawCircularAvatar(ctx, girlAvatarImg, a.targetGirl.name, avatarX, avatarY, avatarRadius, '#5ECBC0', 2.5);
+  // 繪製格線（水平 + 垂直）
+  ctx.save();
+  ctx.strokeStyle = '#CFD8E6';
+  ctx.lineWidth = 1.5;
 
-      ctx.save();
-      ctx.fillStyle = '#7ADAD0';
-      ctx.font = 'bold 12px "JetBrains Mono", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(`TARGET #${a.targetGirl.number}`, avatarX + 38, cardY + 16);
+  // 外框
+  ctx.strokeRect(tableX, tableY, tableW, tableH);
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 19px "Noto Sans TC", sans-serif';
-      ctx.fillText(a.targetGirl.name, avatarX + 38, cardY + 34);
-
-      // 評級徽章
-      let badgeBg = '#5BAE84';
-      if (a.rankLevel === 'perfect') badgeBg = '#E2B855';
-      if (a.rankLevel === 'poor') badgeBg = 'rgba(255,255,255,0.2)';
-      drawRoundedRect(ctx, avatarX + 38, cardY + 60, 110, 22, 6, badgeBg, undefined, 0);
-      ctx.fillStyle = a.rankLevel === 'perfect' ? '#212047' : '#FFFFFF';
-      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(a.rankBadge, avatarX + 93, cardY + 71);
-      ctx.restore();
-
-      // (C) 正對女孩資訊與方位描述
-      ctx.save();
-      const frontX = 540;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-      ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText('本座正前方直視女孩：', frontX, cardY + 18);
-
-      const frontText = a.frontGirlAfter10
-        ? `破10分: ${a.frontGirlAfter10.name} (#${a.frontGirlAfter10.number}) · 0-10分: ${a.frontGirlInit ? a.frontGirlInit.name : '無'}`
-        : '無站位對應';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 15px "Noto Sans TC", sans-serif';
-      ctx.fillText(frontText, frontX, cardY + 40);
-
-      // 方位說明
-      ctx.fillStyle = '#A3E3DA';
-      ctx.font = '500 13px "Noto Sans TC", sans-serif';
-      ctx.fillText(`視角分析：${a.viewNote}`, frontX, cardY + 65);
-      ctx.restore();
-
-      // (D) 換位標籤提醒
-      if (isMoved && a.prevSeatLabel) {
-        ctx.save();
-        const moveTagX = panelW - 170;
-        drawRoundedRect(ctx, moveTagX, cardY + 24, 150, 44, 8, '#E2B855', undefined, 0);
-        ctx.fillStyle = '#212047';
-        ctx.font = '900 13px "Noto Sans TC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('⚠️ 本局起身換位', moveTagX + 75, cardY + 38);
-        ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
-        ctx.fillText(`由 ${a.prevSeatLabel} 移入`, moveTagX + 75, cardY + 54);
-        ctx.restore();
-      }
-
-      cardY += singleParticipantCardHeight;
-    }
-
-    // 底部空位資訊
-    if (setResult.unassignedSeats.length > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-      ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        `本局未指派之閒置座位：${setResult.unassignedSeats.map((s) => s.label).join('、')}`,
-        60,
-        panelY + currentPanelH - 22
-      );
-      ctx.restore();
-    }
-
-    curY += currentPanelH + 25;
+  // 水平線
+  for (let r = 1; r <= seatCount; r++) {
+    const y = tableY + tableHeaderH + r * rowH;
+    ctx.beginPath();
+    ctx.moveTo(tableX, y);
+    ctx.lineTo(tableX + tableW, y);
+    ctx.stroke();
   }
 
-  // 4. Footer 區塊
-  ctx.save();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.font = '500 13px "Noto Sans TC", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const nowStr = new Date().toLocaleString('zh-TW', { hour12: false });
-  ctx.fillText(
-    `本圖卡由 ACE VIVA 粉絲排班換位工具自動生成 · 產出時間：${nowStr}`,
-    cardWidth / 2,
-    totalHeight - 75
-  );
-  ctx.fillText(
-    `https://mouse170.github.io/ace_viva_change_seat_plan/ · 非官方自製工具，站位以官方實際公告為準`,
-    cardWidth / 2,
-    totalHeight - 50
-  );
+  // 垂直線（表頭淡白線 + 內容灰藍線）
+  for (let c = 0; c < setCount; c++) {
+    const x = tableX + seatColW + c * setColW;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(x, tableY);
+    ctx.lineTo(x, tableY + tableHeaderH);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#CFD8E6';
+    ctx.beginPath();
+    ctx.moveTo(x, tableY + tableHeaderH);
+    ctx.lineTo(x, tableY + tableH);
+    ctx.stroke();
+  }
   ctx.restore();
 
-  return canvas.toDataURL('image/png', 0.95);
+  // 3. 底部規則說明
+  ctx.save();
+  let noteY = tableY + tableH + 34;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  notes.forEach((line, idx) => {
+    ctx.fillStyle = idx === notes.length - 1 ? '#475569' : '#1E293B';
+    ctx.font =
+      idx === notes.length - 1
+        ? '600 18px "Plus Jakarta Sans", "Noto Sans TC", sans-serif'
+        : '800 19px "Plus Jakarta Sans", "Noto Sans TC", sans-serif';
+    ctx.fillText(line, tableX + 4, noteY);
+    noteY += 30;
+  });
+  ctx.restore();
+
+  return canvas.toDataURL('image/png', 0.96);
 }
 
 /**
