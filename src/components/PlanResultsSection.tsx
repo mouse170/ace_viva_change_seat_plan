@@ -1031,11 +1031,14 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                 )}
                 <span className="text-xs font-medium text-[#525B7A]">
                   {isUsingLockedPreset
-                    ? '點選下方任一策略可改以升級演算法即時重算'
+                    ? '點選下方任一策略可改以升級演算法即時重算（附圖確認版維持原排版）'
                     : STRATEGY_CONFIGS[strategy].description}
                 </span>
               </div>
             </div>
+            <p className="mt-1.5 text-[11px] font-medium text-[#525B7A]">
+              演算法權重：第 1、3、4 局重 11–25 分 · 第 2 局重開局 1–12 分（防 21 分提早離場） · 第 5 局 8 分換位配合第 2 局 · 跨區狙擊走廊（A21–24↔B 小號、C1–4↔B 大號）
+            </p>
             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(['balanced', 'max_view', 'min_moves'] as SolverStrategy[]).map((modeKey) => {
                 const cfg = STRATEGY_CONFIGS[modeKey];

@@ -599,12 +599,94 @@ export function calculateSeatToGirlDistance(
 }
 
 /**
- * 評估單一座位對單一女孩之滿意度（含出席檢查，避免未出席女孩誤判為 B 區）
+ * 依據局數決定開局前段與換位後段之實戰時間權重：
+ * - 第 1、3、4 局（25 分完整局）：11–25 分主力時段遠重於 1–10 分開局（0.30 / 0.70）
+ * - 第 2 局（實戰 12 分換位、21 分提早離場）：前段 1–12 分重於後段 12–21 分（0.62 / 0.38）
+ * - 第 5 局（15 分決勝局、8 分換位，配合第 2 局方向）：前段 1–8 分略重於後段 9–15 分（0.56 / 0.44）
+ */
+function getSetPhaseWeights(setKey?: PlanSetKey): {
+  initWeight: number;
+  afterWeight: number;
+  initDirectBonus: number;
+  afterDirectBonus: number;
+  initSnipeBonus: number;
+  afterSnipeBonus: number;
+  initLabel: string;
+  afterLabel: string;
+} {
+  if (setKey === 'set2') {
+    return {
+      initWeight: 0.62,
+      afterWeight: 0.38,
+      initDirectBonus: 24,
+      afterDirectBonus: 13,
+      initSnipeBonus: 14,
+      afterSnipeBonus: 7,
+      initLabel: '1–12 分',
+      afterLabel: '12–21 分',
+    };
+  }
+  if (setKey === 'set5') {
+    return {
+      initWeight: 0.56,
+      afterWeight: 0.44,
+      initDirectBonus: 21,
+      afterDirectBonus: 16,
+      initSnipeBonus: 12,
+      afterSnipeBonus: 9,
+      initLabel: '1–8 分',
+      afterLabel: '9–15 分',
+    };
+  }
+  return {
+    initWeight: 0.30,
+    afterWeight: 0.70,
+    initDirectBonus: 9,
+    afterDirectBonus: 26,
+    initSnipeBonus: 6,
+    afterSnipeBonus: 15,
+    initLabel: '1–10 分',
+    afterLabel: '11–25 分',
+  };
+}
+
+/**
+ * 判定座位是否命中「跨區狙擊走廊」：
+ * - A 區大號（A21–24，含 A3-22/24、A4-22）可跨樓梯直拍 B 區小號（slot 0）
+ * - C 區小號（C1–4，含 C3-2/4）可跨樓梯直拍 B 區大號（最後 slot）
+ * - 對稱側：B 區小號（B1–4）狙 A 區大號；B 區大號（B21–24）狙 C 區小號
+ */
+function getCrossZoneSnipeLabel(
+  seatZone: AceZoneId,
+  seatNum: number,
+  girlZone: AceZoneId,
+  girlSlotIndex: number,
+  numGirlsInZone: number
+): string | null {
+  const lastSlot = Math.max(0, numGirlsInZone - 1);
+  if (seatZone === 'A' && seatNum >= 21 && girlZone === 'B' && girlSlotIndex === 0) {
+    return '跨區狙擊 B 小號';
+  }
+  if (seatZone === 'C' && seatNum <= 4 && girlZone === 'B' && girlSlotIndex === lastSlot) {
+    return '跨區狙擊 B 大號';
+  }
+  if (seatZone === 'B' && seatNum <= 4 && girlZone === 'A' && girlSlotIndex === lastSlot) {
+    return '跨區狙擊 A 大號';
+  }
+  if (seatZone === 'B' && seatNum >= 21 && girlZone === 'C' && girlSlotIndex === 0) {
+    return '跨區狙擊 C 小號';
+  }
+  return null;
+}
+
+/**
+ * 評估單一座位對單一女孩之滿意度（含出席檢查、分局時段權重與跨區狙擊走廊加權）
  */
 function evaluateSingleGirlSeat(
   seat: HeldSeat,
   girlId: string,
   setStation: {
+    setKey?: PlanSetKey;
     initial: Record<AceZoneId, string[]>;
     after10Points: Record<AceZoneId, string[]>;
   }
@@ -646,6 +728,7 @@ function evaluateSingleGirlSeat(
       isDirectFrontAfter: false,
       isCrossNearGolden: false,
       isDirectOrNearGolden: false,
+      snipeLabel: undefined as string | undefined,
       viewNote: '本場未出席',
     };
   }
@@ -664,21 +747,44 @@ function evaluateSingleGirlSeat(
 
   const resInit = calculateSeatToGirlDistance(seat.zone, seat.seat, initZone, initSlot, initNum);
   const resAfter = calculateSeatToGirlDistance(seat.zone, seat.seat, afterZone, afterSlot, afterNum);
+  const phaseW = getSetPhaseWeights(setStation.setKey);
 
-  const weightedDistance = resInit.distance * 0.35 + resAfter.distance * 0.65;
+  // 判定是否命中實戰跨區狙擊走廊（A21–24↔B 小號、C1–4↔B 大號等）
+  const snipeInit = getCrossZoneSnipeLabel(seat.zone, seat.seat, initZone, initSlot, initNum);
+  const snipeAfter = getCrossZoneSnipeLabel(seat.zone, seat.seat, afterZone, afterSlot, afterNum);
+
+  const weightedDistance =
+    resInit.distance * phaseW.initWeight + resAfter.distance * phaseW.afterWeight;
   let baseScore = Math.max(5, 100 - weightedDistance * 3.5);
-  // 破 10 分主力時段（佔 60% 時間）正前方直視加分高於開局時段
-  if (resAfter.isDirectFront) baseScore += 24;
-  if (resInit.isDirectFront) baseScore += 10;
 
-  // 跨區緊鄰黃金視野（如 A22/A24 看 B 區小號，或 C2/C4 看 B 區大號，距離 <= 6.5 席）
-  const isCrossNearAfter = !resAfter.isDirectFront && resAfter.distance <= 6.5;
-  const isCrossNearInit = !resInit.isDirectFront && resInit.distance <= 6.5;
-  if (isCrossNearAfter) baseScore += 10;
-  if (isCrossNearInit) baseScore += 4;
+  // 依局數差異化加權正前方直視分數（1/3/4 局重破 10 分；第 2 局重開局 1–12 分；第 5 局重前段 1–8 分）
+  if (resAfter.isDirectFront) baseScore += phaseW.afterDirectBonus;
+  if (resInit.isDirectFront) baseScore += phaseW.initDirectBonus;
+
+  // 跨區狙擊走廊與一般近距黃金視野（<= 6.5 席）
+  const isCrossNearAfter =
+    !resAfter.isDirectFront && (Boolean(snipeAfter) || resAfter.distance <= 6.5);
+  const isCrossNearInit =
+    !resInit.isDirectFront && (Boolean(snipeInit) || resInit.distance <= 6.5);
+
+  if (snipeAfter) {
+    baseScore += phaseW.afterSnipeBonus;
+  } else if (isCrossNearAfter) {
+    baseScore += Math.round(phaseW.afterSnipeBonus * 0.65);
+  }
+
+  if (snipeInit) {
+    baseScore += phaseW.initSnipeBonus;
+  } else if (isCrossNearInit) {
+    baseScore += Math.round(phaseW.initSnipeBonus * 0.65);
+  }
 
   const isDirectOrNearGolden =
     resAfter.isDirectFront || resInit.isDirectFront || isCrossNearAfter || isCrossNearInit;
+
+  const initDirText = snipeInit || resInit.directionText;
+  const afterDirText = snipeAfter || resAfter.directionText;
+  const snipeLabel = snipeAfter || snipeInit || undefined;
 
   return {
     isPresent: true,
@@ -687,13 +793,15 @@ function evaluateSingleGirlSeat(
     score: baseScore,
     distanceInit: Math.round(resInit.distance),
     distanceAfter10: Math.round(resAfter.distance),
-    directionInitText: resInit.directionText,
-    directionAfter10Text: resAfter.directionText,
+    directionInitText: initDirText,
+    directionAfter10Text: afterDirText,
     isDirectFrontInit: resInit.isDirectFront,
     isDirectFrontAfter: resAfter.isDirectFront,
-    isCrossNearGolden: (isCrossNearAfter || isCrossNearInit) && !resAfter.isDirectFront && !resInit.isDirectFront,
+    isCrossNearGolden:
+      (isCrossNearAfter || isCrossNearInit) && !resAfter.isDirectFront && !resInit.isDirectFront,
     isDirectOrNearGolden,
-    viewNote: `開局 ${resInit.directionText} · 破 10 分 ${resAfter.directionText}`,
+    snipeLabel,
+    viewNote: `${phaseW.initLabel} ${initDirText} · ${phaseW.afterLabel} ${afterDirText}`,
   };
 }
 
@@ -963,7 +1071,7 @@ function evaluateParticipantSeatSatisfaction(
   } else if (isPrimaryGoldenInit) {
     goldenPeriodText = '開局正前方';
   } else if (isPrimaryGoldenZone) {
-    goldenPeriodText = '跨區近距黃金';
+    goldenPeriodText = primaryEval.snipeLabel || '跨區近距黃金';
   }
 
   return {
