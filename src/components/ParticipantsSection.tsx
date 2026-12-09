@@ -705,18 +705,24 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
   };
 
   return (
-    <div className="rounded-3xl border border-[#212047]/10 bg-white p-4 shadow-xs sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#212047]/10 pb-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F5F1] px-3 py-1 font-mono-num text-xs font-bold text-[#3F8E67]">
-            <span>步驟二 · STEP 2</span>
+    <section className="arena-surface rounded-3xl p-4 sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#161A36]/10 pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="icon-medallion h-12 w-12 shrink-0 sm:h-14 sm:w-14">
+            <img
+              src="./images/icons/icon-roster.jpg"
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </div>
-          <h2 className="mt-1.5 text-xl font-black text-[#212047] sm:text-2xl">
-            設定參與朋友與進階偏好
-          </h2>
-          <p className="mt-1 text-xs text-[#212047]/70 sm:text-sm">
-            支援「一般球迷（複選女孩、正前方直視）」、「彈性功能角補位」與「局數指定區域/女孩」
-          </p>
+          <div>
+            <h2 className="text-xl font-black tracking-tight text-[#161A36] sm:text-2xl">
+              設定參與朋友與志願偏好
+            </h2>
+            <p className="mt-0.5 text-sm text-[#525B7A]">
+              複選心儀女孩、彈性自由人補位與局數不換位鎖定
+            </p>
+          </div>
         </div>
 
         {/* 快捷範例載入按鈕 */}
@@ -724,10 +730,10 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
           <button
             type="button"
             onClick={onLoadSundayCase}
-            className="flex items-center gap-1.5 rounded-full bg-[#E2B855] px-3.5 py-1.5 text-xs font-black text-[#212047] shadow-xs transition-all hover:bg-[#d4ab48]"
-            title="自動載入 B3-13、A3-20、C3-4 座位與 K、Chu、Jay 範例測試名單"
+            className="flex items-center gap-1.5 rounded-xl bg-[#E6B64E] px-3.5 py-2 text-xs font-black text-[#161A36] shadow-xs transition-[transform,background-color] duration-200 hover:-translate-y-0.5 hover:bg-[#d8a63c]"
+            title="載入本場次預設座位與人員名單"
           >
-            <span>★ 載入 3 人範例測試資料</span>
+            <span>載入本場預設名單</span>
           </button>
         </div>
       </div>
@@ -1235,6 +1241,6 @@ export const ParticipantsSection: React.FC<ParticipantsSectionProps> = ({
           }}
         />
       )}
-    </div>
+    </section>
   );
 };

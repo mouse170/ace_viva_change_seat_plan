@@ -76,35 +76,41 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
   };
 
   return (
-    <div className="rounded-3xl border border-[#212047]/10 bg-white p-5 shadow-xs sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#212047]/10 pb-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F5F1] px-3 py-1 font-mono-num text-xs font-bold text-[#3F8E67]">
-            <span>步驟一 · STEP 1</span>
+    <section className="arena-surface rounded-3xl p-5 sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#161A36]/10 pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="icon-medallion h-12 w-12 shrink-0 sm:h-14 sm:w-14">
+            <img
+              src="./images/icons/icon-seat.jpg"
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </div>
-          <h2 className="mt-1.5 text-xl font-black text-[#212047] sm:text-2xl">
-            設定手邊持有的座位
-          </h2>
-          <p className="mt-1 text-xs text-[#212047]/70 sm:text-sm">
-            支援點選看台座位圖或直接貼上文字批次匯入（目前已選定{' '}
-            <strong className="font-bold text-[#3F8E67]">{heldSeats.length}</strong>{' '}
-            席）
-          </p>
+          <div>
+            <h2 className="text-xl font-black tracking-tight text-[#161A36] sm:text-2xl">
+              設定手邊持有的座位
+            </h2>
+            <p className="mt-0.5 text-sm text-[#525B7A]">
+              點選看台圖或貼上批次匯入（已選{' '}
+              <strong className="font-mono-num font-bold text-[#1F8A70]">{heldSeats.length}</strong>{' '}
+              席）
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleLoadSampleSeats}
-            className="rounded-full bg-[#5ECBC0]/20 px-3 py-1.5 text-xs font-black text-[#212047] ring-1 ring-[#5ECBC0] hover:bg-[#5ECBC0]/30"
+            className="rounded-xl bg-[#EAF3F1] px-3 py-1.5 text-xs font-bold text-[#161A36] transition-colors duration-200 hover:bg-[#DCECE8]"
           >
-            ★ 載入 11/08 週日 7 席實戰座位
+            載入示範座位
           </button>
           {heldSeats.length > 0 && (
             <button
               type="button"
               onClick={handleClearAll}
-              className="rounded-full bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 ring-1 ring-red-200 hover:bg-red-100"
+              className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors duration-200 hover:bg-rose-100"
             >
               清空座位
             </button>
@@ -284,6 +290,6 @@ export const SeatSelectorSection: React.FC<SeatSelectorSectionProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };

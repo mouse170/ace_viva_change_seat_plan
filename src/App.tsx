@@ -23,6 +23,7 @@ import { ParticipantsSection } from './components/ParticipantsSection';
 import { PlanResultsSection } from './components/PlanResultsSection';
 import { PlanCardModal } from './components/PlanCardModal';
 import { ConfigStringModal } from './components/ConfigStringModal';
+import { ArenaParallaxHero } from './components/ArenaParallaxHero';
 
 const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v2';
 const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v2';
@@ -190,6 +191,15 @@ export const MainApp: React.FC = () => {
   // 6. 存檔字串管理與編輯彈窗
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
 
+  // 7. 頂部導覽列捲動狀態（首屏透明疊於 2.5D 場館舞台，捲動後切換乾淨霧面底色）
+  const [isScrolled, setIsScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 28);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   const handleApplyConfig = (newConfig: {
     matchId: string;
     heldSeats: HeldSeat[];
@@ -305,30 +315,41 @@ export const MainApp: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4FAF8] text-[#212047]">
-      {/* 頂部導航列 */}
-      <header className="sticky top-0 z-40 border-b border-[#212047]/10 bg-white/95 shadow-xs backdrop-blur-md">
+    <div className="min-h-screen bg-[#F2F7F6] text-[#161A36]">
+      {/* 頂部導覽列（首屏無縫透視 2.5D 舞台，捲動後分離表面） */}
+      <header
+        className={`fixed inset-x-0 top-0 z-40 transition-[background-color,border-color,box-shadow] duration-200 ${
+          isScrolled
+            ? 'border-b border-[#161A36]/10 bg-[#FAFCFB]/92 shadow-sm backdrop-blur-md'
+            : 'border-b border-transparent bg-gradient-to-b from-[#0B0F20]/75 to-transparent'
+        }`}
+      >
         <div className="mx-auto max-w-7xl px-3 py-2.5 sm:px-6 sm:py-3">
-          {/* 第一列：品牌與按鈕 */}
+          {/* 第一列：品牌字標與操作 */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <img
                 src="./favicon.svg"
-                alt="ACE VIVA 圖示"
-                className="h-8 w-8 shrink-0 rounded-xl object-contain ring-1 ring-[#5BAE84]/30 sm:h-9 sm:w-9"
+                alt="ACE VIVA 標誌"
+                className="h-8 w-8 shrink-0 rounded-xl object-contain ring-1 ring-[#5ECBC0]/40 sm:h-9 sm:w-9"
               />
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="font-editorial text-base font-bold text-[#4FA87D] italic sm:text-lg">
-                    Ace Viva
+                <div className="flex items-baseline gap-2 whitespace-nowrap">
+                  <span
+                    className={`font-editorial text-lg font-black tracking-tight sm:text-xl ${
+                      isScrolled ? 'text-[#2AB7A9]' : 'text-[#5ECBC0]'
+                    }`}
+                  >
+                    ACE VIVA
                   </span>
-                  <span className="text-sm font-black text-[#212047] sm:text-base">
-                    連莊女孩換位排班工具
+                  <span
+                    className={`hidden text-sm font-black sm:inline sm:text-base ${
+                      isScrolled ? 'text-[#161A36]' : 'text-[#F6FAF9]'
+                    }`}
+                  >
+                    連莊女孩換位排班
                   </span>
                 </div>
-                <span className="hidden font-mono-num text-[11px] font-bold text-[#3F8E67] sm:inline-block">
-                  臺中連莊 2F ACE 集氣區換位計算系統（非官方粉絲自製）
-                </span>
               </div>
             </div>
 
@@ -336,12 +357,17 @@ export const MainApp: React.FC = () => {
             <div className="flex shrink-0 items-center gap-2">
               <div className="hidden sm:block">
                 <select
+                  aria-label="選擇賽事場次"
                   value={selectedMatchId}
                   onChange={(e) => setSelectedMatchId(e.target.value)}
-                  className="rounded-xl border border-[#212047]/20 bg-[#F4FAF8] px-3 py-1.5 text-xs font-black text-[#212047] focus:border-[#5ECBC0] focus:outline-none"
+                  className={`rounded-xl border px-3 py-1.5 text-sm font-bold transition-[background-color,border-color,color] duration-200 focus:border-[#5ECBC0] focus:outline-none ${
+                    isScrolled
+                      ? 'border-[#161A36]/15 bg-[#EAF3F1] text-[#161A36]'
+                      : 'border-white/20 bg-[#141833]/80 text-[#F4F8F7]'
+                  }`}
                 >
                   {ACTIVE_STATION_ROTATION_SCHEDULES.map((m) => (
-                    <option key={m.matchId} value={m.matchId}>
+                    <option key={m.matchId} value={m.matchId} className="bg-[#141833] text-white">
                       {m.dateLabel} · vs {m.opponent}
                     </option>
                   ))}
@@ -352,9 +378,27 @@ export const MainApp: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsConfigModalOpen(true)}
-                className="flex items-center gap-1 rounded-xl bg-[#212047] px-3 py-1.5 text-xs font-bold whitespace-nowrap text-white transition-colors hover:bg-[#2b2a5c]"
+                className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-bold whitespace-nowrap transition-[background-color,color] duration-200 ${
+                  isScrolled
+                    ? 'bg-[#161A36] text-white hover:bg-[#232952]'
+                    : 'bg-white/12 text-[#F6FAF9] ring-1 ring-white/20 hover:bg-white/20'
+                }`}
                 title="匯入、匯出或線上修改排班存檔字串"
               >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
                 <span>存檔字串</span>
               </button>
 
@@ -362,79 +406,60 @@ export const MainApp: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsAboutModalOpen(true)}
-                className="rounded-xl bg-[#F4FAF8] px-3 py-1.5 text-xs font-bold whitespace-nowrap text-[#212047] ring-1 ring-[#5BAE84]/30 transition-colors hover:bg-[#E6F5F1]"
+                className={`rounded-xl px-3 py-1.5 text-sm font-bold whitespace-nowrap transition-[background-color,color] duration-200 ${
+                  isScrolled
+                    ? 'bg-[#EAF3F1] text-[#161A36] hover:bg-[#DCECE8]'
+                    : 'bg-transparent text-[#D6E4E3] hover:bg-white/10 hover:text-white'
+                }`}
               >
                 啦啦隊介紹
               </button>
             </div>
           </div>
 
-          {/* 手機版第二列：場次選單全寬展示，防止擠壓頂部文字 */}
-          <div className="mt-2 flex items-center gap-2 block sm:hidden">
-            <div className="flex flex-1 items-center gap-1.5 rounded-xl border border-[#212047]/15 bg-[#F4FAF8] px-2.5 py-1">
-              <span className="shrink-0 text-[11px] font-bold text-[#212047]/70">場次：</span>
+          {/* 手機版第二列：場次選單全寬展示 */}
+          <div className="mt-2 flex items-center gap-2 sm:hidden">
+            <div
+              className={`flex flex-1 items-center gap-1.5 rounded-xl border px-2.5 py-1 ${
+                isScrolled
+                  ? 'border-[#161A36]/15 bg-[#EAF3F1]'
+                  : 'border-white/20 bg-[#141833]/80'
+              }`}
+            >
+              <span
+                className={`shrink-0 text-xs font-bold ${
+                  isScrolled ? 'text-[#525B7A]' : 'text-[#A8B8C0]'
+                }`}
+              >
+                場次
+              </span>
               <select
+                aria-label="選擇賽事場次"
                 value={selectedMatchId}
                 onChange={(e) => setSelectedMatchId(e.target.value)}
-                className="w-full bg-transparent text-xs font-bold text-[#212047] focus:outline-none"
+                className={`w-full bg-transparent text-xs font-bold focus:outline-none ${
+                  isScrolled ? 'text-[#161A36]' : 'text-white'
+                }`}
               >
                 {ACTIVE_STATION_ROTATION_SCHEDULES.map((m) => (
-                  <option key={m.matchId} value={m.matchId}>
-                    {m.dateLabel} · vs {m.opponent}（{m.themeName}）
+                  <option key={m.matchId} value={m.matchId} className="bg-[#141833] text-white">
+                    {m.dateLabel} · vs {m.opponent}
                   </option>
                 ))}
               </select>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsConfigModalOpen(true)}
-              className="shrink-0 rounded-xl bg-[#212047] px-2.5 py-1 text-xs font-bold text-white shadow-2xs"
-            >
-              存檔字串
-            </button>
           </div>
         </div>
       </header>
 
+      {/* 2.5D 三平面視差場館舞台 Hero */}
+      <ArenaParallaxHero
+        currentMatch={currentMatch}
+        onOpenConfigModal={() => setIsConfigModalOpen(true)}
+      />
+
       {/* 主工作區 */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
-        {/* 頁面說明標題列 */}
-        <div className="mb-6 rounded-3xl bg-[#212047] p-5 text-white shadow-xs sm:p-7">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-[#7ADAD0]">
-                <span>2026–2027 賽季官方站位輪替演算法支援</span>
-              </div>
-              <h1 className="mt-2 text-2xl font-black sm:text-3xl">
-                手邊座位換位排班最佳化
-              </h1>
-              <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-white/75 sm:text-sm">
-                先輸入手邊有的座位，再輸入每位朋友想看的女孩。系統依據當日主場官方站位班表，以「局」為單位考量
-                0–10 分與破 10 分時段權重，自動排出最佳換位組合並生成高畫質圖卡。
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 rounded-2xl bg-white/10 p-3 text-xs sm:p-4">
-              <div>
-                <span className="block text-white/60">目前選擇場次：</span>
-                <span className="text-sm font-bold text-[#E2B855]">
-                  {currentMatch.dateLabel}
-                </span>
-                <span className="block text-white/80">
-                  對手：{currentMatch.opponent}（{currentMatch.themeName}）
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsConfigModalOpen(true)}
-                className="mt-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#5ECBC0] px-3 py-1.5 text-xs font-black text-[#212047] shadow-xs transition-colors hover:bg-[#7ADAD0]"
-              >
-                <span>存檔字串管理 / 匯入編輯</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
+      <main className="relative z-20 mx-auto -mt-4 max-w-7xl px-4 pb-10 sm:px-6 sm:pb-12">
         {/* 步驟一與步驟二 Grid */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* 步驟一：手邊持有座位設定 */}

@@ -35,7 +35,8 @@ const GroupSetVisualMap: React.FC<{
   const rawSeatNodes = assignedItems
     .map((a) => {
       const seat = a.assignedSeat!;
-      const rawSeatX = (toPhysicalSeatCoord(seat.zone, seat.seat) / MAX_PHYSICAL_SEAT_COORD) * 100;
+      const rawSeatX =
+        100 - (toPhysicalSeatCoord(seat.zone, seat.seat) / MAX_PHYSICAL_SEAT_COORD) * 100;
       const seatX = Math.max(7, Math.min(93, rawSeatX));
       const seatShort = seat.label.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '');
 
@@ -74,15 +75,28 @@ const GroupSetVisualMap: React.FC<{
     })
     .sort((x, y) => x.seatX - y.seatX);
 
-  // 2. 下排朋友座位膠囊 2 層防撞
-  const lastSeatXByTier: [number, number] = [-100, -100];
+  // 2. 下排朋友座位膠囊 3 層防撞（支援 8 人以上相鄰席位不重疊）
+  const lastSeatXByTier: [number, number, number] = [-100, -100, -100];
   const seatNodes = rawSeatNodes.map((node) => {
-    let tier: 0 | 1 = 0;
-    if (node.seatX - lastSeatXByTier[0] < 16) {
-      tier = lastSeatXByTier[1] < lastSeatXByTier[0] ? 1 : 0;
+    let chosenTier: 0 | 1 | 2 = 0;
+    for (const tier of [0, 1, 2] as const) {
+      if (node.seatX - lastSeatXByTier[tier] >= 16) {
+        chosenTier = tier;
+        break;
+      }
+      if (tier === 2) {
+        chosenTier =
+          lastSeatXByTier[0] <= lastSeatXByTier[1]
+            ? lastSeatXByTier[0] <= lastSeatXByTier[2]
+              ? 0
+              : 2
+            : lastSeatXByTier[1] <= lastSeatXByTier[2]
+              ? 1
+              : 2;
+      }
     }
-    lastSeatXByTier[tier] = node.seatX;
-    return { ...node, seatTier: tier };
+    lastSeatXByTier[chosenTier] = node.seatX;
+    return { ...node, seatTier: chosenTier };
   });
 
   // 3. 上排被看女孩去重與 2 層防撞
@@ -172,7 +186,7 @@ const GroupSetVisualMap: React.FC<{
       </div>
 
       {/* 全場視覺圖說畫布 */}
-      <div className="relative h-44 w-full overflow-hidden rounded-xl border border-white/10 bg-[#0A0E1E]">
+      <div className="relative h-52 w-full overflow-hidden rounded-xl border border-white/10 bg-[#0A0E1E]">
         {/* 區隔線（1.2 席樓梯位置） */}
         <div className="pointer-events-none absolute top-0 bottom-0 left-[33.1%] border-l border-dashed border-white/15" />
         <div className="pointer-events-none absolute top-0 bottom-0 left-[66.9%] border-l border-dashed border-white/15" />
@@ -186,8 +200,8 @@ const GroupSetVisualMap: React.FC<{
           {seatNodes.map((n) => {
             if (!n.girl) return null;
             const gTier = girlTierById.get(n.girl.id) ?? 0;
-            const targetY = gTier === 0 ? 22 : 38;
-            const startY = n.seatTier === 0 ? 84 : 69;
+            const targetY = gTier === 0 ? 18 : 34;
+            const startY = n.seatTier === 0 ? 88 : n.seatTier === 1 ? 74 : 60;
             const strokeColor = n.isFallback
               ? '#94A3B8'
               : n.isWithin8
@@ -243,9 +257,10 @@ const GroupSetVisualMap: React.FC<{
           );
         })}
 
-        {/* 下排：每位朋友座位 Pin */}
+        {/* 下排：每位朋友座位 Pin（3 層防撞） */}
         {seatNodes.map((n) => {
-          const bottomClass = n.seatTier === 0 ? 'bottom-[7%]' : 'bottom-[23%]';
+          const bottomClass =
+            n.seatTier === 0 ? 'bottom-[5%]' : n.seatTier === 1 ? 'bottom-[19%]' : 'bottom-[33%]';
           const isMoved = n.assignment.needsMoveFromPrevSet;
           return (
             <div
@@ -699,30 +714,36 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
   );
 
   return (
-    <div className="rounded-3xl border border-[#212047]/10 bg-white p-4 shadow-xs sm:p-7">
+    <section className="arena-surface rounded-3xl p-4 sm:p-7">
       {/* 頂部標題與主模式切換 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#212047]/10 pb-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F5F1] px-3 py-1 font-mono-num text-xs font-bold text-[#3F8E67]">
-            <span>步驟三 · STEP 3</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#161A36]/10 pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="icon-medallion h-12 w-12 shrink-0 sm:h-14 sm:w-14">
+            <img
+              src="./images/icons/icon-radar.jpg"
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </div>
-          <h2 className="mt-1.5 text-xl font-black text-[#212047] sm:text-2xl">
-            即時最佳換位結果與個人攻略
-          </h2>
-          <p className="mt-1 text-xs text-[#212047]/70 sm:text-sm">
-            提供「全體排班總覽」與「個人專屬換位攻略」雙重視角，支援分別產出專屬分享圖卡
-          </p>
+          <div>
+            <h2 className="text-xl font-black tracking-tight text-[#161A36] sm:text-2xl">
+              即時最佳換位結果與個人攻略
+            </h2>
+            <p className="mt-0.5 text-sm text-[#525B7A]">
+              切換全體圖說總覽或個人 5 局雷達，直接匯出分享圖卡
+            </p>
+          </div>
         </div>
 
-        {/* 模式切換按鈕 */}
-        <div className="flex items-center rounded-2xl bg-[#F4FAF8] p-1 ring-1 ring-[#5BAE84]/30">
+        {/* 模式切換分段控制 */}
+        <div className="flex items-center rounded-2xl bg-[#EAF3F1] p-1">
           <button
             type="button"
             onClick={() => setViewMode('group')}
-            className={`rounded-xl px-4 py-2 text-xs font-black transition-all sm:text-sm ${
+            className={`rounded-xl px-4 py-2 text-sm font-black transition-[background-color,color] duration-200 ${
               viewMode === 'group'
-                ? 'bg-[#212047] text-white shadow-xs'
-                : 'text-[#212047]/70 hover:text-[#212047]'
+                ? 'bg-[#161A36] text-white shadow-xs'
+                : 'text-[#525B7A] hover:text-[#161A36]'
             }`}
           >
             全體換位總覽
@@ -730,10 +751,10 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('individual')}
-            className={`rounded-xl px-4 py-2 text-xs font-black transition-all sm:text-sm ${
+            className={`rounded-xl px-4 py-2 text-sm font-black transition-[background-color,color] duration-200 ${
               viewMode === 'individual'
-                ? 'bg-[#212047] text-white shadow-xs'
-                : 'text-[#212047]/70 hover:text-[#212047]'
+                ? 'bg-[#161A36] text-white shadow-xs'
+                : 'text-[#525B7A] hover:text-[#161A36]'
             }`}
           >
             個人專屬攻略卡
@@ -1416,6 +1437,6 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
           )}
         </>
       )}
-    </div>
+    </section>
   );
 };
