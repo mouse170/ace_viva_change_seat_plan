@@ -521,9 +521,9 @@ export const MainApp: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <img
-                src="./favicon.svg"
+                src="./favicon-512x512.png"
                 alt="ACE VIVA 標誌"
-                className="h-8 w-8 shrink-0 rounded-xl object-contain ring-1 ring-[#5ECBC0]/40 sm:h-9 sm:w-9"
+                className="h-8 w-8 shrink-0 rounded-xl object-cover ring-1 ring-[#5ECBC0]/40 sm:h-9 sm:w-9"
               />
               <div className="min-w-0">
                 <div className="flex items-baseline gap-2 whitespace-nowrap">
