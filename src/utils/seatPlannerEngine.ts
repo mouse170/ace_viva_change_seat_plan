@@ -301,6 +301,7 @@ export interface FullMatchPlanResult {
   isLockedPreset?: boolean; // true 代表此為附圖協調鎖定排位
   presetTitle?: string;
   presetNotes?: string[];
+  presetImageUrl?: string; // 前次對話最終結果附圖路徑
 }
 
 export interface PhaseRadarDetail {
@@ -2207,7 +2208,8 @@ export function buildLockedPresetPlan(
   participants: Participant[],
   seatScheduleByLabel: Record<string, (string | null)[]>,
   presetTitle: string,
-  presetNotes: string[]
+  presetNotes: string[],
+  presetImageUrl?: string
 ): FullMatchPlanResult {
   const memberMap = new Map(MEMBERS.map((m) => [m.id, m]));
   const safeHeldSeats = Array.isArray(heldSeats) ? heldSeats : [];
@@ -2332,6 +2334,7 @@ export function buildLockedPresetPlan(
     isLockedPreset: true,
     presetTitle,
     presetNotes,
+    presetImageUrl,
   };
 }
 

@@ -26,22 +26,35 @@ import { PlanCardModal } from './components/PlanCardModal';
 import { ConfigStringModal } from './components/ConfigStringModal';
 import { ArenaParallaxHero } from './components/ArenaParallaxHero';
 
-const HELD_SEATS_STORAGE_KEY = 'ace_viva_held_seats_v3';
-const PARTICIPANTS_STORAGE_KEY = 'ace_viva_plan_participants_v3';
-const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v3';
-const LOCKED_PRESET_STORAGE_KEY = 'ace_viva_locked_preset_v3';
+const PER_MATCH_SAVES_STORAGE_KEY = 'ace_viva_per_match_saves_v4';
+const MATCH_ID_STORAGE_KEY = 'ace_viva_selected_match_id_v4';
 
 interface MatchPresetConfig {
   presetTitle: string;
+  dayShortLabel: string;
+  daySummary: string;
+  presetImageUrl: string;
   seatsText: string;
   participants: Participant[];
   lockedSchedule: Record<string, (string | null)[]>;
   presetNotes: string[];
 }
 
+interface PerMatchLocalSave {
+  heldSeats: HeldSeat[];
+  participants: Participant[];
+  strategy: SolverStrategy;
+  useLockedPreset: boolean;
+  isCustomModified: boolean;
+  updatedAt: string;
+}
+
 const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
   '2026-12-12': {
     presetTitle: '12/12｜五局換位表（新版・翰翰加入／工具人空位）',
+    dayShortLabel: '12/12 週六場',
+    daySummary: '9 席 8 人 · 麥(咩嘎/依沛) · 翰翰(緊跟味味) · 車車站姐(緊跟車車) · 羅釋出空位',
+    presetImageUrl: './images/presets/plan-2026-12-12.png',
     seatsText: 'A3-20, A3-24, A4-22, B3-12, B3-14, B3-17, C3-2, C3-4, C3-22',
     participants: [
       { id: 'p-1212-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'yipei'], priority: 1 },
@@ -54,6 +67,13 @@ const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
         name: '車車站姐',
         role: 'fan',
         targetGirlIds: ['chayounghyun'],
+        setExceptions: [
+          { setKey: 'set1', fixedSeatKey: 'C3-4' },
+          { setKey: 'set2', fixedSeatKey: 'A3-24' },
+          { setKey: 'set3', fixedSeatKey: 'A3-24' },
+          { setKey: 'set4', fixedSeatKey: 'C3-4' },
+          { setKey: 'set5', fixedSeatKey: 'A3-24' },
+        ],
         priority: 6,
       },
       { id: 'p-1212-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei'], priority: 7 },
@@ -79,13 +99,29 @@ const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
   },
   '2026-12-13': {
     presetTitle: '12/13｜五局換位指示圖（八人座位安排・YoYo 加入版）',
+    dayShortLabel: '12/13 週日場',
+    daySummary: '8 席 8 人 · 翰翰(味味/咩嘎/心平) · 麥(咩嘎/Nicole) · Chu(+Yuri) · 翔(緊跟心平) · YoYo/羅胖/夏亞',
+    presetImageUrl: './images/presets/plan-2026-12-13.png',
     seatsText: 'A3-1, A3-18, A3-20, A4-22, B3-17, C3-2, C3-4, C3-8',
     participants: [
       { id: 'p-1213-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei', 'mega', 'sinping'], priority: 1 },
       { id: 'p-1213-maikun', name: '麥坤', role: 'fan', targetGirlIds: ['mega', 'nicole'], priority: 2 },
       { id: 'p-1213-chu', name: 'Chu', role: 'fan', targetGirlIds: ['sinping', 'leejuhee', 'yuri'], priority: 3 },
       { id: 'p-1213-keith', name: 'Keith', role: 'fan', targetGirlIds: ['nicole', 'yipei', 'peichen'], priority: 4 },
-      { id: 'p-1213-xiaya', name: '夏亞', role: 'flex', targetGirlIds: ['weiwei'], priority: 5 },
+      {
+        id: 'p-1213-xiaya',
+        name: '夏亞',
+        role: 'flex',
+        targetGirlIds: ['weiwei'],
+        setExceptions: [
+          { setKey: 'set1', fixedSeatKey: 'B3-17' },
+          { setKey: 'set2', fixedSeatKey: 'A4-22' },
+          { setKey: 'set3', fixedSeatKey: 'A4-22' },
+          { setKey: 'set4', fixedSeatKey: 'B3-17' },
+          { setKey: 'set5', fixedSeatKey: 'A4-22' },
+        ],
+        priority: 5,
+      },
       { id: 'p-1213-xiang', name: '翔翔', role: 'fan', targetGirlIds: ['sinping'], priority: 6 },
       { id: 'p-1213-yoyo', name: 'YoYo', role: 'fan', targetGirlIds: ['leejuhee'], priority: 7 },
       { id: 'p-1213-luopang', name: '羅胖', role: 'fan', targetGirlIds: ['chayounghyun', 'leejuhee'], priority: 8 },
@@ -108,8 +144,59 @@ const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
   },
 };
 
-const DEFAULT_MATCH_PRESET = PRESET_CONFIG_BY_MATCH['2026-12-12'];
-const DEFAULT_PARTICIPANTS: Participant[] = DEFAULT_MATCH_PRESET.participants;
+function createDefaultSaveForMatch(matchId: string): PerMatchLocalSave {
+  const preset = PRESET_CONFIG_BY_MATCH[matchId] || PRESET_CONFIG_BY_MATCH['2026-12-12'];
+  return {
+    heldSeats: parseSeatsInput(preset.seatsText),
+    participants: preset.participants.map((p) => ({
+      ...p,
+      targetGirlIds: [...p.targetGirlIds],
+      setExceptions: p.setExceptions ? p.setExceptions.map((e) => ({ ...e })) : undefined,
+      noMoveSetKeys: p.noMoveSetKeys ? [...p.noMoveSetKeys] : undefined,
+    })),
+    strategy: 'balanced',
+    useLockedPreset: Boolean(PRESET_CONFIG_BY_MATCH[matchId]),
+    isCustomModified: false,
+    updatedAt: '',
+  };
+}
+
+function loadAllPerMatchSaves(): Record<string, PerMatchLocalSave> {
+  const initialMap: Record<string, PerMatchLocalSave> = {};
+  ACTIVE_STATION_ROTATION_SCHEDULES.forEach((m) => {
+    initialMap[m.matchId] = createDefaultSaveForMatch(m.matchId);
+  });
+
+  try {
+    const raw = localStorage.getItem(PER_MATCH_SAVES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [mId, entry] of Object.entries<any>(parsed)) {
+          if (entry && Array.isArray(entry.heldSeats) && Array.isArray(entry.participants)) {
+            initialMap[mId] = {
+              heldSeats: entry.heldSeats,
+              participants: entry.participants.map((item: any, idx: number) =>
+                sanitizeParticipant(item, idx)
+              ),
+              strategy:
+                entry.strategy === 'max_view' || entry.strategy === 'min_moves'
+                  ? entry.strategy
+                  : 'balanced',
+              useLockedPreset: Boolean(entry.useLockedPreset),
+              isCustomModified: Boolean(entry.isCustomModified),
+              updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore malformed local cache and fall back to defaults
+  }
+
+  return initialMap;
+}
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -135,10 +222,8 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
   }
 
   handleResetStorage = () => {
-    localStorage.removeItem(HELD_SEATS_STORAGE_KEY);
-    localStorage.removeItem(PARTICIPANTS_STORAGE_KEY);
+    localStorage.removeItem(PER_MATCH_SAVES_STORAGE_KEY);
     localStorage.removeItem(MATCH_ID_STORAGE_KEY);
-    localStorage.removeItem(LOCKED_PRESET_STORAGE_KEY);
     window.location.reload();
   };
 
@@ -187,41 +272,53 @@ export const MainApp: React.FC = () => {
     if (saved && ACTIVE_STATION_ROTATION_SCHEDULES.some((m) => m.matchId === saved)) {
       return saved;
     }
-    return ACTIVE_STATION_ROTATION_SCHEDULES[0]?.matchId || '2026-11-21';
+    return ACTIVE_STATION_ROTATION_SCHEDULES[0]?.matchId || '2026-12-12';
   });
 
-  // 2. 手邊持有座位
-  const [heldSeats, setHeldSeats] = useState<HeldSeat[]>(() => {
-    const saved = localStorage.getItem(HELD_SEATS_STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    // 預設給予對應場次之座位資訊
-    return parseSeatsInput(DEFAULT_MATCH_PRESET.seatsText);
-  });
+  // 2. 依不同日期獨立存檔於本機之狀態表（週六 12/12 與週日 12/13 完全分開保存，互不覆蓋）
+  const [matchSaves, setMatchSaves] = useState<Record<string, PerMatchLocalSave>>(() =>
+    loadAllPerMatchSaves()
+  );
 
-  // 3. 參與者名單
-  const [participants, setParticipants] = useState<Participant[]>(() => {
-    const saved = localStorage.getItem(PARTICIPANTS_STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((item, idx) => sanitizeParticipant(item, idx));
-        }
-      } catch {
-        // ignore
-      }
+  // 取得目前選定日期之獨立存檔
+  const currentMatchSave: PerMatchLocalSave =
+    matchSaves[selectedMatchId] || createDefaultSaveForMatch(selectedMatchId);
+  const { heldSeats, participants, strategy, useLockedPreset } = currentMatchSave;
+
+  // 更新指定日期（預設目前日期）之本機獨立存檔
+  const updateMatchSave = (
+    matchId: string,
+    updater: (prev: PerMatchLocalSave) => PerMatchLocalSave
+  ) => {
+    setMatchSaves((prevAll) => {
+      const base = prevAll[matchId] || createDefaultSaveForMatch(matchId);
+      const nextEntry = updater(base);
+      return {
+        ...prevAll,
+        [matchId]: nextEntry,
+      };
+    });
+  };
+
+  // 自動同步全場次獨立存檔至本機 localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(PER_MATCH_SAVES_STORAGE_KEY, JSON.stringify(matchSaves));
+    } catch {
+      // ignore storage quota errors
     }
-    return DEFAULT_PARTICIPANTS;
-  });
+  }, [matchSaves]);
+
+  useEffect(() => {
+    localStorage.setItem(MATCH_ID_STORAGE_KEY, selectedMatchId);
+  }, [selectedMatchId]);
+
+  const formatNowTime = () =>
+    new Date().toLocaleTimeString('zh-TW', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
 
   // 4. 圖卡生成狀態與 Modal
   const [isCardModalOpen, setIsCardModalOpen] = useState(false);
@@ -250,82 +347,76 @@ export const MainApp: React.FC = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // 8. 附圖協調鎖定排位狀態（預設開啟，手動修改座位/名單或點擊 AI 策略時自動切換為即時演算法）
-  const [useLockedPreset, setUseLockedPreset] = useState<boolean>(() => {
-    const saved = localStorage.getItem(LOCKED_PRESET_STORAGE_KEY);
-    return saved === null ? true : saved === 'true';
-  });
-
-  useEffect(() => {
-    localStorage.setItem(LOCKED_PRESET_STORAGE_KEY, String(useLockedPreset));
-  }, [useLockedPreset]);
-
   const handleApplyConfig = (newConfig: {
     matchId: string;
     heldSeats: HeldSeat[];
     participants: Participant[];
   }) => {
     setSelectedMatchId(newConfig.matchId);
-    setHeldSeats(newConfig.heldSeats);
-    setParticipants(newConfig.participants);
-    setUseLockedPreset(false);
+    updateMatchSave(newConfig.matchId, (prev) => ({
+      ...prev,
+      heldSeats: newConfig.heldSeats,
+      participants: newConfig.participants,
+      useLockedPreset: false,
+      isCustomModified: true,
+      updatedAt: formatNowTime(),
+    }));
   };
 
-  // 使用者主動修改座位 / 名單 / 策略時，自動解除附圖鎖定改用即時演算法重算
+  // 使用者主動修改目前日期之座位 / 名單 / 策略，僅寫入當日本機存檔並自動改用即時演算法重算
   const handleUserSeatsChange = (seats: HeldSeat[]) => {
-    setHeldSeats(seats);
-    setUseLockedPreset(false);
+    updateMatchSave(selectedMatchId, (prev) => ({
+      ...prev,
+      heldSeats: seats,
+      useLockedPreset: false,
+      isCustomModified: true,
+      updatedAt: formatNowTime(),
+    }));
   };
 
   const handleUserParticipantsChange = (nextParticipants: Participant[]) => {
-    setParticipants(nextParticipants);
-    setUseLockedPreset(false);
+    updateMatchSave(selectedMatchId, (prev) => ({
+      ...prev,
+      participants: nextParticipants,
+      useLockedPreset: false,
+      isCustomModified: true,
+      updatedAt: formatNowTime(),
+    }));
   };
 
+  const handleUserStrategyChange = (nextStrategy: SolverStrategy) => {
+    updateMatchSave(selectedMatchId, (prev) => ({
+      ...prev,
+      strategy: nextStrategy,
+      useLockedPreset: false,
+      updatedAt: formatNowTime(),
+    }));
+  };
+
+  // 切換場次時保留各自日期的本機獨立存檔（不再覆蓋另一天的設定）
   const handleSelectMatch = (nextMatchId: string) => {
     setSelectedMatchId(nextMatchId);
-    const preset = PRESET_CONFIG_BY_MATCH[nextMatchId];
-    if (preset) {
-      setHeldSeats(parseSeatsInput(preset.seatsText));
-      setParticipants(
-        preset.participants.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] }))
-      );
-      setUseLockedPreset(true);
-    } else {
-      setUseLockedPreset(false);
-    }
+    setMatchSaves((prevAll) => {
+      if (prevAll[nextMatchId]) return prevAll;
+      return {
+        ...prevAll,
+        [nextMatchId]: createDefaultSaveForMatch(nextMatchId),
+      };
+    });
   };
 
-  // 保存至 localStorage
-  useEffect(() => {
-    localStorage.setItem(HELD_SEATS_STORAGE_KEY, JSON.stringify(heldSeats));
-  }, [heldSeats]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      PARTICIPANTS_STORAGE_KEY,
-      JSON.stringify(participants)
-    );
-  }, [participants]);
-
-  useEffect(() => {
-    localStorage.setItem(MATCH_ID_STORAGE_KEY, selectedMatchId);
-  }, [selectedMatchId]);
-
-  // 載入對應場次之預設座位、人員名單與附圖鎖定排位（支援 12/12 與 12/13）
-  const handleLoadSundayCase = () => {
+  // 僅還原「目前選定日期」之預設座位、人員主推需求與附圖最終結果（不影響其他日期本機存檔）
+  const handleRestoreCurrentMatchPreset = () => {
     const targetMatchId = ACTIVE_STATION_ROTATION_SCHEDULES.some(
       (m) => m.matchId === selectedMatchId
     )
       ? selectedMatchId
       : ACTIVE_STATION_ROTATION_SCHEDULES[0]?.matchId || '2026-12-12';
     setSelectedMatchId(targetMatchId);
-    const preset = PRESET_CONFIG_BY_MATCH[targetMatchId] || DEFAULT_MATCH_PRESET;
-    setHeldSeats(parseSeatsInput(preset.seatsText));
-    setParticipants(
-      preset.participants.map((p) => ({ ...p, targetGirlIds: [...p.targetGirlIds] }))
-    );
-    setUseLockedPreset(Boolean(PRESET_CONFIG_BY_MATCH[targetMatchId]));
+    setMatchSaves((prevAll) => ({
+      ...prevAll,
+      [targetMatchId]: createDefaultSaveForMatch(targetMatchId),
+    }));
   };
 
   // 目前場次資料
@@ -348,14 +439,6 @@ export const MainApp: React.FC = () => {
     return Array.from(set);
   }, [currentMatch]);
 
-  // 排位策略模式（預設平衡推薦，支援一鍵對比極致視野與佛系少換位）
-  const [strategy, setStrategy] = useState<SolverStrategy>('balanced');
-
-  const handleUserStrategyChange = (nextStrategy: SolverStrategy) => {
-    setStrategy(nextStrategy);
-    setUseLockedPreset(false);
-  };
-
   // 即時計算三種排位策略之全場 5 局解，供即時對比換位次數與最低分
   const strategyPlans: Record<SolverStrategy, FullMatchPlanResult> = useMemo(() => {
     return {
@@ -376,7 +459,8 @@ export const MainApp: React.FC = () => {
       activeMatchPreset.participants,
       activeMatchPreset.lockedSchedule,
       activeMatchPreset.presetTitle,
-      activeMatchPreset.presetNotes
+      activeMatchPreset.presetNotes,
+      activeMatchPreset.presetImageUrl
     );
   }, [currentMatch, activeMatchPreset]);
 
@@ -568,6 +652,86 @@ export const MainApp: React.FC = () => {
 
       {/* 主工作區 */}
       <main className="relative z-20 mx-auto -mt-4 max-w-7xl px-4 pb-10 sm:px-6 sm:pb-12">
+        {/* 週六 / 週日獨立場次設定與本機存檔切換列 */}
+        <section
+          aria-label="場次日期獨立設定與本機存檔"
+          className="arena-surface mb-6 rounded-3xl p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+            <div>
+              <h2 className="text-base font-black tracking-tight text-[#161A36] sm:text-lg">
+                各場次日期獨立設定與本機自動存檔
+              </h2>
+              <p className="mt-0.5 text-xs text-[#525B7A] sm:text-sm">
+                週六與週日之座位與每人主推需求各自獨立儲存於本機瀏覽器，切換日期互不覆蓋。
+              </p>
+            </div>
+            {currentMatchSave.isCustomModified && (
+              <button
+                type="button"
+                onClick={handleRestoreCurrentMatchPreset}
+                className="rounded-xl bg-[#EAF3F1] px-3 py-1.5 text-xs font-black text-[#161A36] transition-colors duration-200 hover:bg-[#DCECE8]"
+              >
+                還原本日預設附圖版
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {ACTIVE_STATION_ROTATION_SCHEDULES.map((m) => {
+              const save = matchSaves[m.matchId] || createDefaultSaveForMatch(m.matchId);
+              const presetInfo = PRESET_CONFIG_BY_MATCH[m.matchId];
+              const isSelected = m.matchId === currentMatch.matchId;
+              return (
+                <button
+                  key={m.matchId}
+                  type="button"
+                  onClick={() => handleSelectMatch(m.matchId)}
+                  className={`flex flex-col items-start gap-1.5 rounded-2xl border p-3.5 text-left transition-[background-color,border-color,box-shadow] duration-200 sm:p-4 ${
+                    isSelected
+                      ? 'border-[#161A36] bg-[#161A36] text-white shadow-md ring-2 ring-[#5ECBC0]/65'
+                      : 'border-[#161A36]/12 bg-white text-[#161A36] hover:border-[#2AB7A9] hover:bg-[#F4FAF8]'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="font-mono-num text-sm font-black sm:text-base">
+                      {m.dateLabel}
+                    </span>
+                    <span
+                      className={`font-mono-num text-xs font-bold ${
+                        isSelected ? 'text-[#7ADAD0]' : 'text-[#1F8A70]'
+                      }`}
+                    >
+                      {save.isCustomModified
+                        ? `本機自訂存檔${save.updatedAt ? ` ${save.updatedAt}` : ''}`
+                        : save.useLockedPreset
+                          ? '附圖最終版 · 已存本機'
+                          : 'AI 即時演算 · 已存本機'}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-mono-num text-xs font-bold ${
+                      isSelected ? 'text-[#E6B64E]' : 'text-[#525B7A]'
+                    }`}
+                  >
+                    {save.heldSeats.length} 席 · {save.participants.length} 位成員
+                    {m.themeName ? ` · ${m.themeName}` : ''}
+                  </div>
+                  {presetInfo && (
+                    <p
+                      className={`line-clamp-1 text-xs ${
+                        isSelected ? 'text-white/75' : 'text-[#525B7A]'
+                      }`}
+                    >
+                      {presetInfo.daySummary}
+                    </p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* 步驟一與步驟二 Grid */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* 步驟一：手邊持有座位設定 */}
@@ -581,7 +745,7 @@ export const MainApp: React.FC = () => {
             participants={participants}
             onParticipantsChange={handleUserParticipantsChange}
             attendingMemberIds={attendingMemberIds}
-            onLoadSundayCase={handleLoadSundayCase}
+            onLoadSundayCase={handleRestoreCurrentMatchPreset}
           />
         </div>
 
@@ -594,7 +758,7 @@ export const MainApp: React.FC = () => {
             strategyPlans={strategyPlans}
             hasLockedPreset={Boolean(lockedPresetPlan)}
             isUsingLockedPreset={Boolean(useLockedPreset && lockedPresetPlan)}
-            onUseLockedPreset={handleLoadSundayCase}
+            onUseLockedPreset={handleRestoreCurrentMatchPreset}
             onGenerateImageCard={handleGenerateGroupCard}
             onGenerateIndividualCard={handleGenerateIndividualCard}
             isGeneratingImage={isGeneratingCard}

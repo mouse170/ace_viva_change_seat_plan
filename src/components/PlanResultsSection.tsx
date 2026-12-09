@@ -657,14 +657,20 @@ export function getParticipantDisplayColor(name: string): string {
 }
 
 /**
- * 附圖風格「座位 × 5 局」五局換位指示總表（支援點擊任一成員直達個人 5 局雷達攻略）
+ * 附圖風格「座位 × 5 局」五局換位指示總表（處於附圖最終版時預設直接呈現原版附圖，並支援切換互動矩陣表點選個人雷達）
  */
 const FiveSetMatrixTable: React.FC<{
   planResult: FullMatchPlanResult;
   onSelectParticipant: (participantId: string) => void;
 }> = ({ planResult, onSelectParticipant }) => {
-  const { heldSeats, sets, match, isLockedPreset, presetTitle, presetNotes } = planResult;
+  const { heldSeats, sets, match, isLockedPreset, presetTitle, presetNotes, presetImageUrl } =
+    planResult;
+  const hasPresetImage = Boolean(isLockedPreset && presetImageUrl);
+  const [displayMode, setDisplayMode] = useState<'image' | 'table'>('image');
+
   if (heldSeats.length === 0 || sets.length === 0) return null;
+
+  const activeMode: 'image' | 'table' = hasPresetImage ? displayMode : 'table';
 
   const dateShort = match.dateLabel.split(' ')[0] || match.dateLabel;
   const headerTitle =
@@ -694,92 +700,151 @@ const FiveSetMatrixTable: React.FC<{
           <h3 className="text-base font-black tracking-tight sm:text-lg">{headerTitle}</h3>
           <p className="mt-0.5 text-xs text-[#C7D7EA]">
             {isLockedPreset
-              ? '目前顯示附圖協調確認版排位（修改座位、名單或點選上方策略即可改為 AI 即時演算）'
+              ? '目前呈現最終確認版排位結果（修改座位、名單或點選上方策略即可改為 AI 即時演算）'
               : '由多起點 5 局聯合演算法即時計算（優先滿足前 3 局至少 2 局志願與單推緊跟）'}
           </p>
         </div>
-        <span className="font-mono-num text-xs font-bold text-[#7ADAD0]">
-          共 {heldSeats.length} 席 · {planResult.participants.length} 人
-        </span>
-      </div>
 
-      {/* 橫向可滑動響應式矩陣表 */}
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[540px] border-collapse text-center">
-          <thead>
-            <tr className="bg-[#1F3A6D] text-xs font-black text-white sm:text-sm">
-              <th className="w-24 border-r border-white/15 px-3 py-2.5 sm:w-28">座位</th>
-              {sets.map((s) => (
-                <th key={s.setKey} className="border-r border-white/15 px-2.5 py-2.5 last:border-r-0">
-                  <span>{s.setShortLabel}</span>
-                  {!s.isGuaranteedSet && (
-                    <span className="ml-1 text-[11px] font-medium text-[#BFD4EE]">(延)</span>
-                  )}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#161A36]/10 text-sm">
-            {heldSeats.map((seat) => (
-              <tr
-                key={seat.key}
-                className="bg-white transition-colors duration-150 hover:bg-[#F4FAF8]"
+        <div className="flex items-center gap-2">
+          {hasPresetImage && (
+            <div className="inline-flex rounded-xl bg-white/10 p-0.5 text-xs font-black">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('image')}
+                className={`rounded-lg px-2.5 py-1 transition-[background-color,color] duration-150 ${
+                  activeMode === 'image'
+                    ? 'bg-[#5ECBC0] text-[#11152A]'
+                    : 'text-white/80 hover:text-white'
+                }`}
               >
-                <td
-                  className={`border-r border-[#161A36]/10 px-3 py-2.5 font-mono-num text-sm font-black whitespace-nowrap ${getSeatZoneBg(
-                    seat.zone
-                  )}`}
-                >
-                  {seat.label}
-                </td>
-                {sets.map((setRes) => {
-                  const assigned = setRes.assignments.find(
-                    (a) => a.assignedSeat?.key === seat.key
-                  );
-                  if (!assigned) {
-                    return (
-                      <td
-                        key={`${seat.key}-${setRes.setKey}`}
-                        className="border-r border-[#161A36]/8 px-2 py-2.5 text-xs font-semibold text-[#64748B] last:border-r-0"
-                      >
-                        工具人空位
-                      </td>
-                    );
-                  }
-                  const color = getParticipantDisplayColor(assigned.participantName);
-                  return (
-                    <td
-                      key={`${seat.key}-${setRes.setKey}`}
-                      className="border-r border-[#161A36]/8 px-2 py-2 last:border-r-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectParticipant(assigned.participantId)}
-                        title={`點擊檢視 ${assigned.participantName} 的個人 5 局雷達（本局正前：${
-                          assigned.frontGirlAfter10?.name || assigned.frontGirlInit?.name || '無'
-                        }）`}
-                        className="inline-flex items-center justify-center rounded-lg px-2 py-1 text-sm font-black transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[#161A36]/5"
-                        style={{ color }}
-                      >
-                        {assigned.participantName}
-                      </button>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                最終結果附圖
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('table')}
+                className={`rounded-lg px-2.5 py-1 transition-[background-color,color] duration-150 ${
+                  activeMode === 'table'
+                    ? 'bg-[#5ECBC0] text-[#11152A]'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                互動矩陣表
+              </button>
+            </div>
+          )}
+          <span className="hidden font-mono-num text-xs font-bold text-[#7ADAD0] sm:inline">
+            共 {heldSeats.length} 席 · {planResult.participants.length} 人
+          </span>
+        </div>
       </div>
 
-      {/* 底部規則說明列 */}
-      <div className="border-t border-[#161A36]/10 bg-[#F3F6FA] px-4 py-3 text-xs leading-relaxed text-[#334155] sm:px-5">
-        <ul className="space-y-0.5 font-medium">
-          {notes.map((line, i) => (
-            <li key={i}>{line}</li>
-          ))}
-        </ul>
-      </div>
+      {/* 模式 A：直接呈現前次對話原版最終結果附圖 */}
+      {activeMode === 'image' && presetImageUrl ? (
+        <div className="bg-[#EEF2F7] p-3 sm:p-5">
+          <div className="mx-auto max-w-4xl overflow-hidden rounded-xl border border-[#161A36]/12 bg-white shadow-sm">
+            <img
+              src={presetImageUrl}
+              alt={headerTitle}
+              className="block h-auto w-full object-contain"
+            />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#525B7A]">
+            <span>
+              上方為本場最終確認排班結果圖；下方各局 2F 圖說地圖與個人 5 局雷達皆與此排位 100% 同步。
+            </span>
+            <a
+              href={presetImageUrl}
+              download={`${match.matchId}_五局換位最終結果.png`}
+              className="font-bold text-[#162A56] underline hover:text-[#2AB7A9]"
+            >
+              下載本場最終附圖
+            </a>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 模式 B：橫向可滑動響應式互動矩陣表 */}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[540px] border-collapse text-center">
+              <thead>
+                <tr className="bg-[#1F3A6D] text-xs font-black text-white sm:text-sm">
+                  <th className="w-24 border-r border-white/15 px-3 py-2.5 sm:w-28">座位</th>
+                  {sets.map((s) => (
+                    <th
+                      key={s.setKey}
+                      className="border-r border-white/15 px-2.5 py-2.5 last:border-r-0"
+                    >
+                      <span>{s.setShortLabel}</span>
+                      {!s.isGuaranteedSet && (
+                        <span className="ml-1 text-[11px] font-medium text-[#BFD4EE]">(延)</span>
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#161A36]/10 text-sm">
+                {heldSeats.map((seat) => (
+                  <tr
+                    key={seat.key}
+                    className="bg-white transition-colors duration-150 hover:bg-[#F4FAF8]"
+                  >
+                    <td
+                      className={`border-r border-[#161A36]/10 px-3 py-2.5 font-mono-num text-sm font-black whitespace-nowrap ${getSeatZoneBg(
+                        seat.zone
+                      )}`}
+                    >
+                      {seat.label}
+                    </td>
+                    {sets.map((setRes) => {
+                      const assigned = setRes.assignments.find(
+                        (a) => a.assignedSeat?.key === seat.key
+                      );
+                      if (!assigned) {
+                        return (
+                          <td
+                            key={`${seat.key}-${setRes.setKey}`}
+                            className="border-r border-[#161A36]/8 px-2 py-2.5 text-xs font-semibold text-[#64748B] last:border-r-0"
+                          >
+                            工具人空位
+                          </td>
+                        );
+                      }
+                      const color = getParticipantDisplayColor(assigned.participantName);
+                      return (
+                        <td
+                          key={`${seat.key}-${setRes.setKey}`}
+                          className="border-r border-[#161A36]/8 px-2 py-2 last:border-r-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSelectParticipant(assigned.participantId)}
+                            title={`點擊檢視 ${assigned.participantName} 的個人 5 局雷達（本局正前：${
+                              assigned.frontGirlAfter10?.name || assigned.frontGirlInit?.name || '無'
+                            }）`}
+                            className="inline-flex items-center justify-center rounded-lg px-2 py-1 text-sm font-black transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[#161A36]/5"
+                            style={{ color }}
+                          >
+                            {assigned.participantName}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* 底部規則說明列 */}
+          <div className="border-t border-[#161A36]/10 bg-[#F3F6FA] px-4 py-3 text-xs leading-relaxed text-[#334155] sm:px-5">
+            <ul className="space-y-0.5 font-medium">
+              {notes.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
     </div>
   );
 };
