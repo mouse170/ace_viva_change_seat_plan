@@ -53,7 +53,7 @@ const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
   '2026-12-12': {
     presetTitle: '12/12｜五局換位表（新版・翰翰加入／工具人空位）',
     dayShortLabel: '12/12 週六場',
-    daySummary: '9 席 8 人 · 麥(咩嘎/依沛) · 翰翰(緊跟味味) · 車車站姐(緊跟車車) · 羅釋出空位',
+    daySummary: '9 席 8 人 · 麥(咩嘎/依沛) · 翰翰(緊跟味味) · 車車站姐(緊跟車車) · 仲廷朋友(姵宸)',
     presetImageUrl: './images/presets/plan-2026-12-12.png',
     seatsText: 'A3-20, A3-24, A4-22, B3-12, B3-14, B3-17, C3-2, C3-4, C3-22',
     participants: [
@@ -77,7 +77,7 @@ const PRESET_CONFIG_BY_MATCH: Record<string, MatchPresetConfig> = {
         priority: 6,
       },
       { id: 'p-1212-hanhan', name: '翰翰', role: 'fan', targetGirlIds: ['weiwei'], priority: 7 },
-      { id: 'p-1212-zhongting', name: '仲廷朋友', role: 'flex', targetGirlIds: ['sinping'], priority: 8 },
+      { id: 'p-1212-zhongting', name: '仲廷朋友', role: 'fan', targetGirlIds: ['peichen'], priority: 8 },
     ],
     lockedSchedule: {
       'A3-20': ['麥坤', '阿傑', '翰翰', '麥坤', '阿傑'],
@@ -174,19 +174,33 @@ function loadAllPerMatchSaves(): Record<string, PerMatchLocalSave> {
       if (parsed && typeof parsed === 'object') {
         for (const [mId, entry] of Object.entries<any>(parsed)) {
           if (entry && Array.isArray(entry.heldSeats) && Array.isArray(entry.participants)) {
-            initialMap[mId] = {
-              heldSeats: entry.heldSeats,
-              participants: entry.participants.map((item: any, idx: number) =>
-                sanitizeParticipant(item, idx)
-              ),
-              strategy:
-                entry.strategy === 'max_view' || entry.strategy === 'min_moves'
-                  ? entry.strategy
-                  : 'balanced',
-              useLockedPreset: Boolean(entry.useLockedPreset),
-              isCustomModified: Boolean(entry.isCustomModified),
-              updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
-            };
+            const isCustom = Boolean(entry.isCustomModified);
+            if (!isCustom && PRESET_CONFIG_BY_MATCH[mId]) {
+              // 未手動自訂之場次自動同步最新預設名單，同時保留使用者選取之模式
+              const freshDefault = createDefaultSaveForMatch(mId);
+              initialMap[mId] = {
+                ...freshDefault,
+                strategy:
+                  entry.strategy === 'max_view' || entry.strategy === 'min_moves'
+                    ? entry.strategy
+                    : freshDefault.strategy,
+                useLockedPreset: Boolean(entry.useLockedPreset),
+              };
+            } else {
+              initialMap[mId] = {
+                heldSeats: entry.heldSeats,
+                participants: entry.participants.map((item: any, idx: number) =>
+                  sanitizeParticipant(item, idx)
+                ),
+                strategy:
+                  entry.strategy === 'max_view' || entry.strategy === 'min_moves'
+                    ? entry.strategy
+                    : 'balanced',
+                useLockedPreset: Boolean(entry.useLockedPreset),
+                isCustomModified: isCustom,
+                updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+              };
+            }
           }
         }
       }
