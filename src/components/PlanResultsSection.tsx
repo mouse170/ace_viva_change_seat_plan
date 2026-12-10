@@ -27,11 +27,14 @@ import { type AceVivaMember } from '../data/members';
 const GroupSetVisualMap: React.FC<{
   setRes: SetPlanResult;
   station?: ExpandedSetStation;
-}> = ({ setRes, station }) => {
+  selectedGear: CameraGearId;
+  onSelectGear: (gear: CameraGearId) => void;
+}> = ({ setRes, station, selectedGear, onSelectGear }) => {
   const [phase, setPhase] = useState<'after10' | 'initial'>('after10');
 
   if (!station) return null;
 
+  const gearProfile = CAMERA_GEAR_PROFILES[selectedGear];
   const assignedItems = setRes.assignments.filter((a) => a.assignedSeat !== null);
   if (assignedItems.length === 0) return null;
 
@@ -49,23 +52,26 @@ const GroupSetVisualMap: React.FC<{
 
       let girl: AceVivaMember | null = null;
       let girlX = seatX;
-      let isWithin8 = false;
+      let seatsDiff = 99;
       let isFallback = false;
 
       if (primaryRadar) {
         const phaseData = phase === 'initial' ? primaryRadar.initial : primaryRadar.after10;
         girl = a.targetGirl;
         girlX = Math.max(8, Math.min(92, phaseData.targetXPercent));
-        isWithin8 = phaseData.isWithin8Seats;
+        seatsDiff = phaseData.seatsToCoreCenter;
       } else if (fallbackGirl) {
         const fbRadar = computeTargetGirlRadar(seat, fallbackGirl.id, station);
         girl = fallbackGirl;
         if (fbRadar) {
           const fbPhase = phase === 'initial' ? fbRadar.initial : fbRadar.after10;
           girlX = Math.max(8, Math.min(92, fbPhase.targetXPercent));
+          seatsDiff = fbPhase.seatsToCoreCenter;
         }
         isFallback = true;
       }
+
+      const trafficLight = evaluateGearTrafficLight(seatsDiff, selectedGear);
 
       return {
         assignment: a,
@@ -73,7 +79,7 @@ const GroupSetVisualMap: React.FC<{
         seatShort,
         girl,
         girlX,
-        isWithin8,
+        trafficLight,
         isFallback,
       };
     })
@@ -106,8 +112,9 @@ const GroupSetVisualMap: React.FC<{
   // 3. 上排被看女孩去重與 2 層防撞
   const girlMap = new Map<
     string,
-    { girl: AceVivaMember; girlX: number; hasGoldenViewer: boolean; isFallbackOnly: boolean }
+    { girl: AceVivaMember; girlX: number; bestLight: 'green' | 'yellow' | 'red'; isFallbackOnly: boolean }
   >();
+  const lightRank = { green: 2, yellow: 1, red: 0 } as const;
   seatNodes.forEach((n) => {
     if (!n.girl) return;
     const existing = girlMap.get(n.girl.id);
@@ -115,11 +122,13 @@ const GroupSetVisualMap: React.FC<{
       girlMap.set(n.girl.id, {
         girl: n.girl,
         girlX: n.girlX,
-        hasGoldenViewer: n.isWithin8,
+        bestLight: n.trafficLight,
         isFallbackOnly: n.isFallback,
       });
     } else {
-      existing.hasGoldenViewer = existing.hasGoldenViewer || n.isWithin8;
+      if (lightRank[n.trafficLight] > lightRank[existing.bestLight]) {
+        existing.bestLight = n.trafficLight;
+      }
       existing.isFallbackOnly = existing.isFallbackOnly && n.isFallback;
     }
   });
@@ -139,46 +148,68 @@ const GroupSetVisualMap: React.FC<{
 
   return (
     <div className="mt-3 rounded-2xl bg-[#11152A] p-3 text-white shadow-inner ring-1 ring-[#5ECBC0]/20 sm:p-3.5">
-      {/* 單行控制列：極簡圖例 + 時段切換 */}
+      {/* 單行控制列：紅綠燈安全區圖例 + 全局器材切換 + 時段切換 */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold text-white/75">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-0.5 w-3.5 rounded bg-[#5ECBC0]" />
-            <span>8 席黃金區</span>
+        <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-bold text-white/80">
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span>綠燈 ≤{gearProfile.greenSeats}席</span>
           </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-0.5 w-3.5 border-t border-dashed border-[#E2B855]" />
-            <span>目標視角</span>
-          </span>
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 text-amber-300">
             <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span>本局換位</span>
+            <span>黃燈 ≤{gearProfile.yellowSeats}席</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-rose-300">
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            <span>紅燈 &gt;{gearProfile.yellowSeats}席</span>
           </span>
         </div>
 
-        <div className="inline-flex shrink-0 rounded-full bg-white/10 p-0.5 text-[10px] font-black">
-          <button
-            type="button"
-            onClick={() => setPhase('after10')}
-            className={`rounded-full px-2.5 py-0.5 transition-all ${
-              phase === 'after10'
-                ? 'bg-[#5ECBC0] text-[#11152A] shadow-xs'
-                : 'text-white/70 hover:text-white'
-            }`}
-          >
-            破 10 分
-          </button>
-          <button
-            type="button"
-            onClick={() => setPhase('initial')}
-            className={`rounded-full px-2.5 py-0.5 transition-all ${
-              phase === 'initial'
-                ? 'bg-[#E2B855] text-[#11152A] shadow-xs'
-                : 'text-white/70 hover:text-white'
-            }`}
-          >
-            0–10 分
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex rounded-full bg-white/10 p-0.5 font-mono-num text-[10px] font-black">
+            {(['phone_flagship', 'dslr_24_70', 'dslr_70_200'] as CameraGearId[]).map((gId) => {
+              const prof = CAMERA_GEAR_PROFILES[gId];
+              return (
+                <button
+                  key={`map-gear-${gId}`}
+                  type="button"
+                  onClick={() => onSelectGear(gId)}
+                  className={`rounded-full px-2 py-0.5 transition-colors ${
+                    selectedGear === gId
+                      ? 'bg-[#5ECBC0] text-[#11152A]'
+                      : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  {prof.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="inline-flex shrink-0 rounded-full bg-white/10 p-0.5 text-[10px] font-black">
+            <button
+              type="button"
+              onClick={() => setPhase('after10')}
+              className={`rounded-full px-2.5 py-0.5 transition-all ${
+                phase === 'after10'
+                  ? 'bg-[#5ECBC0] text-[#11152A] shadow-xs'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              破 10 分
+            </button>
+            <button
+              type="button"
+              onClick={() => setPhase('initial')}
+              className={`rounded-full px-2.5 py-0.5 transition-all ${
+                phase === 'initial'
+                  ? 'bg-[#E2B855] text-[#11152A] shadow-xs'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              0–10 分
+            </button>
+          </div>
         </div>
       </div>
 
@@ -208,9 +239,11 @@ const GroupSetVisualMap: React.FC<{
             const startY = n.seatTier === 0 ? 88 : n.seatTier === 1 ? 74 : 60;
             const strokeColor = n.isFallback
               ? '#94A3B8'
-              : n.isWithin8
-                ? '#5ECBC0'
-                : '#E2B855';
+              : n.trafficLight === 'green'
+                ? '#22C55E'
+                : n.trafficLight === 'yellow'
+                  ? '#F59E0B'
+                  : '#EF4444';
             return (
               <line
                 key={`${n.assignment.participantId}-${n.girl.id}`}
@@ -219,9 +252,9 @@ const GroupSetVisualMap: React.FC<{
                 x2={n.girlX}
                 y2={targetY}
                 stroke={strokeColor}
-                strokeWidth={n.isWithin8 ? '0.7' : '0.5'}
-                strokeDasharray={n.isWithin8 ? undefined : '1.8 1.5'}
-                strokeOpacity={n.isWithin8 ? '0.9' : '0.75'}
+                strokeWidth={n.trafficLight === 'green' ? '0.75' : '0.55'}
+                strokeDasharray={n.trafficLight === 'green' ? undefined : '1.8 1.5'}
+                strokeOpacity={n.trafficLight === 'green' ? '0.92' : '0.8'}
               />
             );
           })}
@@ -240,9 +273,11 @@ const GroupSetVisualMap: React.FC<{
                 className={`h-8 w-8 overflow-hidden rounded-full bg-[#19203A] ring-2 ${
                   g.isFallbackOnly
                     ? 'ring-slate-400/70'
-                    : g.hasGoldenViewer
-                      ? 'ring-[#5ECBC0] shadow-[0_0_10px_rgba(94,203,192,0.5)]'
-                      : 'ring-[#E2B855]'
+                    : g.bestLight === 'green'
+                      ? 'ring-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.55)]'
+                      : g.bestLight === 'yellow'
+                        ? 'ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.45)]'
+                        : 'ring-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.45)]'
                 }`}
               >
                 <img
@@ -301,11 +336,20 @@ const VisualSeatRadarCard: React.FC<{
   frontGirlInit: AceVivaMember | null;
   frontGirlAfter10: AceVivaMember | null;
   isFallbackFrontRadar?: boolean;
-}> = ({ radar, allRadars, frontGirlInit, frontGirlAfter10, isFallbackFrontRadar }) => {
+  selectedGear: CameraGearId;
+  onSelectGear: (gear: CameraGearId) => void;
+}> = ({
+  radar,
+  allRadars,
+  frontGirlInit,
+  frontGirlAfter10,
+  isFallbackFrontRadar,
+  selectedGear,
+  onSelectGear,
+}) => {
   const radarsList = allRadars && allRadars.length > 0 ? allRadars : [radar];
   const [scorePhase, setScorePhase] = useState<'after10' | 'initial'>('after10');
   const [focusedGirlId, setFocusedGirlId] = useState<string>(radar.targetGirlId);
-  const [selectedGear, setSelectedGear] = useState<CameraGearId>('phone_flagship');
 
   const activeRadar =
     radarsList.find((r) => r.targetGirlId === focusedGirlId) || radarsList[0] || radar;
@@ -463,7 +507,7 @@ const VisualSeatRadarCard: React.FC<{
               <button
                 key={gId}
                 type="button"
-                onClick={() => setSelectedGear(gId)}
+                onClick={() => onSelectGear(gId)}
                 className={`rounded-lg px-2 py-1 font-mono-num text-[10px] font-black transition-[background-color,color] duration-150 ${
                   isGearActive
                     ? 'bg-[#5ECBC0] text-[#11152A] shadow-xs'
@@ -734,7 +778,7 @@ const VisualSeatRadarCard: React.FC<{
               <button
                 key={`cmp-${gId}`}
                 type="button"
-                onClick={() => setSelectedGear(gId)}
+                onClick={() => onSelectGear(gId)}
                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
                   selectedGear === gId ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
                 }`}
@@ -1085,6 +1129,9 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
 
   // 全體總覽模式中已展開檢視「個人雷達」的卡片 Key（格式：`${setKey}_${participantId}`）
   const [expandedGroupRadars, setExpandedGroupRadars] = useState<Record<string, boolean>>({});
+
+  // 全局拍攝器材視野模式（僅於座位雷達視覺化呈現時生效，完全不介入排班演算法計算，且一次同步全局所有雷達）
+  const [selectedGear, setSelectedGear] = useState<CameraGearId>('phone_flagship');
 
   const expandedMatchSets = useMemo(
     () => expandMatchToFiveSets(planResult.match),
@@ -1456,7 +1503,12 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                       </div>
 
                       {/* 全場 2F 座位與「誰看誰」圖說地圖 */}
-                      <GroupSetVisualMap setRes={setRes} station={setStation} />
+                      <GroupSetVisualMap
+                        setRes={setRes}
+                        station={setStation}
+                        selectedGear={selectedGear}
+                        onSelectGear={setSelectedGear}
+                      />
 
                       {/* 極簡「誰 → 座位 → 看誰」圖說膠囊列 */}
                       <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -1640,6 +1692,8 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                                   frontGirlInit={a.frontGirlInit}
                                   frontGirlAfter10={a.frontGirlAfter10}
                                   isFallbackFrontRadar={cardIsFallbackRadar}
+                                  selectedGear={selectedGear}
+                                  onSelectGear={setSelectedGear}
                                 />
                               )}
                             </div>
@@ -1801,6 +1855,34 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                 </div>
               </div>
 
+              {/* 全局座位雷達拍攝器材視野切換列（一次同步 5 局所有雷達紅綠燈安全區，不影響排班） */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#161A36]/12 bg-[#141833] px-4 py-2.5 text-white">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-black text-[#7ADAD0]">全局雷達視野器材：</span>
+                  <span className="text-[11px] text-white/70">
+                    {CAMERA_GEAR_PROFILES[selectedGear].description}
+                  </span>
+                </div>
+                <div className="inline-flex flex-wrap rounded-xl bg-white/10 p-0.5 font-mono-num text-xs font-black">
+                  {(['phone_flagship', 'dslr_24_70', 'dslr_70_200'] as CameraGearId[]).map(
+                    (gId) => (
+                      <button
+                        key={`ind-global-gear-${gId}`}
+                        type="button"
+                        onClick={() => setSelectedGear(gId)}
+                        className={`rounded-lg px-2.5 py-1 transition-colors ${
+                          selectedGear === gId
+                            ? 'bg-[#5ECBC0] text-[#11152A]'
+                            : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        {CAMERA_GEAR_PROFILES[gId].shortLabel}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
               {/* 個人時序換位卡片列表（精簡圖說為主，強調主推是否出現與本局加權分數） */}
               <div className="mt-5 space-y-3.5">
                 {selectedItinerary.steps.map((step, idx) => {
@@ -1894,6 +1976,8 @@ export const PlanResultsSection: React.FC<PlanResultsSectionProps> = ({
                           frontGirlInit={step.frontGirlInit}
                           frontGirlAfter10={step.frontGirlAfter10}
                           isFallbackFrontRadar={step.isFallbackFrontRadar}
+                          selectedGear={selectedGear}
+                          onSelectGear={setSelectedGear}
                         />
                       )}
                     </div>
