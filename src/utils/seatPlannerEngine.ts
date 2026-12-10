@@ -27,6 +27,78 @@ export type PlanSetKey = 'set1' | 'set2' | 'set3' | 'set4' | 'set5';
 export type ExceptionSetKey = PlanSetKey | 'set1_4' | 'set2_5';
 export type SolverStrategy = 'balanced' | 'max_view' | 'min_moves';
 export type GoldenGuaranteeStatus = 'core_achieved' | 'extended_only' | 'missed' | 'exempt';
+export type CameraGearId = 'phone_flagship' | 'dslr_24_70' | 'dslr_70_200';
+export type SafetyTrafficLight = 'green' | 'yellow' | 'red';
+
+export interface CameraGearProfile {
+  id: CameraGearId;
+  shortLabel: string;
+  label: string;
+  greenSeats: number; // 🟢 綠燈安全區（最佳畫質與角度）
+  yellowSeats: number; // 🟡 黃燈極限區（可拍但需裁切/斜角注意遮擋）
+  description: string;
+}
+
+export const CAMERA_GEAR_PROFILES: Record<CameraGearId, CameraGearProfile> = {
+  phone_flagship: {
+    id: 'phone_flagship',
+    shortLabel: 'iPhone 18 PM / S25U',
+    label: '旗艦手機（iPhone 18 Pro Max / S25 Ultra）',
+    greenSeats: 5,
+    yellowSeats: 8,
+    description: '5x 光學長焦主力：±5 席內畫質最銳利，±8 席為防遮擋與數位變焦極限',
+  },
+  dslr_24_70: {
+    id: 'dslr_24_70',
+    shortLabel: '單眼 24-70mm',
+    label: '單眼相機 24-70mm',
+    greenSeats: 6,
+    yellowSeats: 10,
+    description: '70mm 端半身與雙人互動：±6 席內構圖飽滿，±10 席可拍但單人特寫需裁切',
+  },
+  dslr_70_200: {
+    id: 'dslr_70_200',
+    shortLabel: '單眼 70-200mm',
+    label: '單眼相機 70-200mm',
+    greenSeats: 10,
+    yellowSeats: 16,
+    description: '200mm 大三元望遠壓縮：±10 席含跨區狙擊皆銳利，±16 席內側顏仍清晰',
+  },
+};
+
+export function evaluateGearTrafficLight(
+  seatsDiff: number,
+  gearId: CameraGearId
+): SafetyTrafficLight {
+  const profile = CAMERA_GEAR_PROFILES[gearId];
+  if (seatsDiff <= profile.greenSeats) return 'green';
+  if (seatsDiff <= profile.yellowSeats) return 'yellow';
+  return 'red';
+}
+
+export function computeGearFovBounds(
+  zone: AceZoneId,
+  seatNum: number,
+  gearId: CameraGearId
+): {
+  greenLeftX: number;
+  greenRightX: number;
+  yellowLeftX: number;
+  yellowRightX: number;
+} {
+  const profile = CAMERA_GEAR_PROFILES[gearId];
+  const userPhysical = toPhysicalSeatCoord(zone, seatNum);
+  return {
+    greenLeftX: toAudienceRadarXPercent(
+      Math.min(MAX_PHYSICAL_SEAT_COORD, userPhysical + profile.greenSeats)
+    ),
+    greenRightX: toAudienceRadarXPercent(Math.max(1, userPhysical - profile.greenSeats)),
+    yellowLeftX: toAudienceRadarXPercent(
+      Math.min(MAX_PHYSICAL_SEAT_COORD, userPhysical + profile.yellowSeats)
+    ),
+    yellowRightX: toAudienceRadarXPercent(Math.max(1, userPhysical - profile.yellowSeats)),
+  };
+}
 
 export interface SolverOptions {
   allowMidSetSwap?: boolean; // 是否允許局中破 10 分（第 5 局為 8 分換邊）時段再換位
@@ -341,6 +413,8 @@ export interface TargetGirlRadarPill {
   targetGirlNumber: string;
   targetGirlZone: AceZoneId; // 該局女孩所在主力大區
   seatLabel: string;
+  seatZone: AceZoneId;
+  seatNumber: number;
   preferenceOrder?: number; // 1 = 首推, 2 = 二推, 3 = 三推
   initial: PhaseRadarDetail;
   after10: PhaseRadarDetail;
@@ -570,6 +644,8 @@ export function computeTargetGirlRadar(
     targetGirlNumber: member.number,
     targetGirlZone: afterZone,
     seatLabel: assignedSeat.label,
+    seatZone: assignedSeat.zone,
+    seatNumber: assignedSeat.seat,
     initial: buildPhaseDetail(initZone, initSlot, initNum),
     after10: buildPhaseDetail(afterZone, afterSlot, afterNum),
   };

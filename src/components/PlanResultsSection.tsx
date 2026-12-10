@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  type CameraGearId,
   type ExpandedSetStation,
   type FullMatchPlanResult,
   type PlanSetKey,
   type SetPlanResult,
   type SolverStrategy,
   type TargetGirlRadarPill,
+  CAMERA_GEAR_PROFILES,
   STRATEGY_CONFIGS,
+  computeGearFovBounds,
   computeTargetGirlRadar,
+  evaluateGearTrafficLight,
   expandMatchToFiveSets,
   formatPlanTextForSharing,
   getIndividualPlanItinerary,
@@ -301,26 +305,17 @@ const VisualSeatRadarCard: React.FC<{
   const radarsList = allRadars && allRadars.length > 0 ? allRadars : [radar];
   const [scorePhase, setScorePhase] = useState<'after10' | 'initial'>('after10');
   const [focusedGirlId, setFocusedGirlId] = useState<string>(radar.targetGirlId);
+  const [selectedGear, setSelectedGear] = useState<CameraGearId>('phone_flagship');
 
   const activeRadar =
     radarsList.find((r) => r.targetGirlId === focusedGirlId) || radarsList[0] || radar;
 
   const activePhase = scorePhase === 'initial' ? activeRadar.initial : activeRadar.after10;
-  const otherPhase = scorePhase === 'initial' ? activeRadar.after10 : activeRadar.initial;
 
-  const isNear = activePhase.isWithin8Seats;
-  const offset = activePhase.signedSeatOffset;
-  const seatsDiff = activePhase.seatsToCoreCenter;
   const userX = activePhase.seatXPercent;
-  const fovLeftX = activePhase.fovLeftXPercent;
-  const fovRightX = activePhase.fovRightXPercent;
-
-  const shortRelativeBadge =
-    offset === 0
-      ? '▲ 正前方 0 席'
-      : offset < 0
-        ? `◀ 左前 ${Math.abs(offset)} 席`
-        : `右前 ${offset} 席 ▶`;
+  const gearProfile = CAMERA_GEAR_PROFILES[selectedGear];
+  const gearFov = computeGearFovBounds(radar.seatZone, radar.seatNumber, selectedGear);
+  const activeTrafficLight = evaluateGearTrafficLight(activePhase.seatsToCoreCenter, selectedGear);
 
   // 依照目前時段建立所有想看女孩之雷達頭像 Pin，並套用 3 層防撞高度分層（rowTier: 0 | 1 | 2）
   const rawPins = radarsList
@@ -361,12 +356,23 @@ const VisualSeatRadarCard: React.FC<{
   });
 
   const seatShortLabel = radar.seatLabel.replace(/\s*區\s*/g, '').replace(/\s*號\s*/g, '');
-  const gradId = `audienceUpwardFov-${seatShortLabel}-${activeRadar.targetGirlId}-${scorePhase}`;
+  const greenGradId = `fovGreen-${seatShortLabel}-${activeRadar.targetGirlId}-${scorePhase}-${selectedGear}`;
+  const yellowGradId = `fovYellow-${seatShortLabel}-${activeRadar.targetGirlId}-${scorePhase}-${selectedGear}`;
 
   const formatPinDist = (signedOff: number, absDiff: number) => {
     if (signedOff === 0) return '▲0席';
     return signedOff < 0 ? `◀左${absDiff}席` : `右${absDiff}席▶`;
   };
+
+  const trafficColorHex = (light: 'green' | 'yellow' | 'red') =>
+    light === 'green' ? '#22C55E' : light === 'yellow' ? '#F59E0B' : '#EF4444';
+
+  const trafficDotClass = (light: 'green' | 'yellow' | 'red') =>
+    light === 'green'
+      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
+      : light === 'yellow'
+        ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.85)]'
+        : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]';
 
   return (
     <div className="mt-2.5 rounded-2xl border border-[#5ECBC0]/35 bg-[#181736] p-2.5 text-white shadow-inner sm:p-3.5">
@@ -381,7 +387,7 @@ const VisualSeatRadarCard: React.FC<{
           {[...radarPins]
             .sort((a, b) => a.phase.seatsToCoreCenter - b.phase.seatsToCoreCenter)
             .map((p) => {
-              const pNear = p.phase.isWithin8Seats;
+              const pLight = evaluateGearTrafficLight(p.phase.seatsToCoreCenter, selectedGear);
               const distLabel = formatPinDist(p.phase.signedSeatOffset, p.phase.seatsToCoreCenter);
               return (
                 <button
@@ -390,10 +396,16 @@ const VisualSeatRadarCard: React.FC<{
                   onClick={() => setFocusedGirlId(p.item.targetGirlId)}
                   className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-0.5 font-mono-num text-[11px] font-extrabold transition-all ${
                     p.isActiveTarget
-                      ? 'bg-[#5BAE84] text-white ring-1 ring-white'
-                      : pNear
-                        ? 'bg-[#5ECBC0]/20 text-[#7ADAD0] ring-1 ring-[#5ECBC0]/60 hover:bg-[#5BAE84] hover:text-white'
-                        : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      ? pLight === 'green'
+                        ? 'bg-emerald-600 text-white ring-1 ring-white'
+                        : pLight === 'yellow'
+                          ? 'bg-amber-500 text-[#11152A] ring-1 ring-white'
+                          : 'bg-rose-600 text-white ring-1 ring-white'
+                      : pLight === 'green'
+                        ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50 hover:bg-emerald-600 hover:text-white'
+                        : pLight === 'yellow'
+                          ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50 hover:bg-amber-500 hover:text-[#11152A]'
+                          : 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50 hover:bg-rose-600 hover:text-white'
                   }`}
                 >
                   <img
@@ -404,12 +416,11 @@ const VisualSeatRadarCard: React.FC<{
                       (e.target as HTMLElement).style.display = 'none';
                     }}
                   />
+                  <span className={`h-2 w-2 rounded-full ${trafficDotClass(pLight)}`} />
                   <span>
                     {isFallbackFrontRadar ? p.item.targetGirlName : `${p.order}推 ${p.item.targetGirlName}`}
                   </span>
-                  <span className={pNear ? 'text-[#A7F3D0]' : 'text-amber-300'}>
-                    {distLabel}
-                  </span>
+                  <span className="opacity-95">{distLabel}</span>
                 </button>
               );
             })}
@@ -442,6 +453,45 @@ const VisualSeatRadarCard: React.FC<{
         </div>
       </div>
 
+      {/* 1.5 器材安全區切換與紅綠燈圖例 */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.06] px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {(['phone_flagship', 'dslr_24_70', 'dslr_70_200'] as CameraGearId[]).map((gId) => {
+            const prof = CAMERA_GEAR_PROFILES[gId];
+            const isGearActive = selectedGear === gId;
+            return (
+              <button
+                key={gId}
+                type="button"
+                onClick={() => setSelectedGear(gId)}
+                className={`rounded-lg px-2 py-1 font-mono-num text-[10px] font-black transition-[background-color,color] duration-150 ${
+                  isGearActive
+                    ? 'bg-[#5ECBC0] text-[#11152A] shadow-xs'
+                    : 'bg-white/5 text-white/75 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {prof.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 font-mono-num text-[10px] font-bold">
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span>綠燈 ≤{gearProfile.greenSeats}席</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-amber-300">
+            <span className="h-2 w-2 rounded-full bg-amber-400" />
+            <span>黃燈 ≤{gearProfile.yellowSeats}席</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-rose-300">
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            <span>紅燈 &gt;{gearProfile.yellowSeats}席</span>
+          </span>
+        </div>
+      </div>
+
       {/* 2. 三區極簡橫樑（24→1） */}
       <div className="mt-2 grid grid-cols-3 gap-1 text-center font-mono-num text-[10px] font-bold">
         {(
@@ -464,10 +514,10 @@ const VisualSeatRadarCard: React.FC<{
         ))}
       </div>
 
-      {/* 3. 純圖說視覺雷達畫布（去除重複文字膠囊，聚焦頭像、射線與 ±8 席光錐） */}
-      <div className="relative mt-1.5 h-42 w-full overflow-hidden rounded-xl bg-[#212047]/95 ring-1 ring-white/15 sm:h-44">
-        <div className="pointer-events-none absolute top-1 left-1/2 z-10 -translate-x-1/2 font-mono-num text-[9px] font-bold text-[#7ADAD0]/65">
-          ▲ 1F 球場方向 ▲
+      {/* 3. 紅綠燈光錐視角雷達畫布 */}
+      <div className="relative mt-1.5 h-44 w-full overflow-hidden rounded-xl bg-[#212047]/95 ring-1 ring-white/15 sm:h-48">
+        <div className="pointer-events-none absolute top-1 left-1/2 z-10 -translate-x-1/2 font-mono-num text-[9px] font-bold text-[#7ADAD0]/70">
+          ▲ 1F 球場方向（{gearProfile.shortLabel} 安全區） ▲
         </div>
 
         <svg
@@ -476,26 +526,76 @@ const VisualSeatRadarCard: React.FC<{
           className="pointer-events-none absolute inset-0 h-full w-full"
         >
           <defs>
-            <linearGradient id={gradId} x1="0" y1="1" x2="0" y2="0">
-              <stop offset="0%" stopColor="#5ECBC0" stopOpacity="0.34" />
-              <stop offset="100%" stopColor="#5ECBC0" stopOpacity="0.05" />
+            <linearGradient id={greenGradId} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#22C55E" stopOpacity="0.46" />
+              <stop offset="100%" stopColor="#22C55E" stopOpacity="0.12" />
+            </linearGradient>
+            <linearGradient id={yellowGradId} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.08" />
             </linearGradient>
           </defs>
 
+          {/* 紅燈警戒底區（黃燈扇形外側區域） */}
+          <rect x="4" y="26" width="92" height="56" fill="rgba(239, 68, 68, 0.08)" />
+
+          {/* 黃燈極限扇形區 */}
+          <polygon
+            points={`${userX},82 ${gearFov.yellowLeftX},26 ${gearFov.yellowRightX},26`}
+            fill={`url(#${yellowGradId})`}
+          />
+          <line
+            x1={userX}
+            y1="82"
+            x2={gearFov.yellowLeftX}
+            y2="26"
+            stroke="rgba(245, 158, 11, 0.65)"
+            strokeWidth="0.6"
+            strokeDasharray="1.8 1.5"
+          />
+          <line
+            x1={userX}
+            y1="82"
+            x2={gearFov.yellowRightX}
+            y2="26"
+            stroke="rgba(245, 158, 11, 0.65)"
+            strokeWidth="0.6"
+            strokeDasharray="1.8 1.5"
+          />
+
+          {/* 綠燈安全核心扇形區 */}
+          <polygon
+            points={`${userX},82 ${gearFov.greenLeftX},26 ${gearFov.greenRightX},26`}
+            fill={`url(#${greenGradId})`}
+          />
+          <line
+            x1={userX}
+            y1="82"
+            x2={gearFov.greenLeftX}
+            y2="26"
+            stroke="rgba(34, 197, 94, 0.78)"
+            strokeWidth="0.7"
+          />
+          <line
+            x1={userX}
+            y1="82"
+            x2={gearFov.greenRightX}
+            y2="26"
+            stroke="rgba(34, 197, 94, 0.78)"
+            strokeWidth="0.7"
+          />
+
           {/* 區間樓梯分隔虛線 */}
-          <line x1="33.33" y1="12" x2="33.33" y2="92" stroke="rgba(255,255,255,0.14)" strokeWidth="0.6" strokeDasharray="2 2" />
-          <line x1="66.67" y1="12" x2="66.67" y2="92" stroke="rgba(255,255,255,0.14)" strokeWidth="0.6" strokeDasharray="2 2" />
+          <line x1="33.33" y1="12" x2="33.33" y2="92" stroke="rgba(255,255,255,0.16)" strokeWidth="0.6" strokeDasharray="2 2" />
+          <line x1="66.67" y1="12" x2="66.67" y2="92" stroke="rgba(255,255,255,0.16)" strokeWidth="0.6" strokeDasharray="2 2" />
 
           {/* 舞台線與觀眾席線 */}
-          <line x1="4" y1="26" x2="96" y2="26" stroke="rgba(94,203,192,0.38)" strokeWidth="1" />
+          <line x1="4" y1="26" x2="96" y2="26" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
           <line x1="4" y1="82" x2="96" y2="82" stroke="rgba(255,255,255,0.2)" strokeWidth="0.8" />
 
-          {/* ±8 席黃金好拍扇形光錐 */}
-          <polygon points={`${userX},82 ${fovLeftX},26 ${fovRightX},26`} fill={`url(#${gradId})`} />
-
-          {/* 觀眾視線射線 */}
+          {/* 觀眾視線射線（依紅綠燈安全區著色） */}
           {radarPins.map((pin) => {
-            const pNear = pin.phase.isWithin8Seats;
+            const pLight = evaluateGearTrafficLight(pin.phase.seatsToCoreCenter, selectedGear);
             const targetY = pin.rowTier === 0 ? '24' : pin.rowTier === 1 ? '40' : '55';
             return (
               <line
@@ -504,25 +604,18 @@ const VisualSeatRadarCard: React.FC<{
                 y1="82"
                 x2={pin.pinX}
                 y2={targetY}
-                stroke={
-                  pNear
-                    ? pin.isActiveTarget
-                      ? '#5ECBC0'
-                      : '#5BAE84'
-                    : pin.isActiveTarget
-                      ? '#FBBF24'
-                      : 'rgba(251,191,36,0.55)'
-                }
+                stroke={trafficColorHex(pLight)}
+                strokeOpacity={pin.isActiveTarget ? '0.96' : '0.62'}
                 strokeWidth={pin.isActiveTarget ? '2.0' : '1.25'}
-                strokeDasharray={pNear && pin.isActiveTarget ? undefined : '3 2.5'}
+                strokeDasharray={pLight === 'green' && pin.isActiveTarget ? undefined : '3 2.5'}
               />
             );
           })}
         </svg>
 
-        {/* 舞台上所有女孩頭像 Pin（3 層防撞定位 + 直接圖說距離） */}
+        {/* 舞台上所有女孩頭像 Pin（3 層防撞定位 + 紅綠燈狀態環） */}
         {radarPins.map((pin) => {
-          const pNear = pin.phase.isWithin8Seats;
+          const pLight = evaluateGearTrafficLight(pin.phase.seatsToCoreCenter, selectedGear);
           const distLabel = formatPinDist(pin.phase.signedSeatOffset, pin.phase.seatsToCoreCenter);
           const topClass =
             pin.rowTier === 0 ? 'top-[12%]' : pin.rowTier === 1 ? 'top-[30%]' : 'top-[47%]';
@@ -541,9 +634,11 @@ const VisualSeatRadarCard: React.FC<{
                   src={`./images/avatars/${pin.item.targetGirlId}.jpg`}
                   alt={pin.item.targetGirlName}
                   className={`h-8 w-8 rounded-full object-cover ring-2 sm:h-9 sm:w-9 ${
-                    pNear
-                      ? 'ring-[#5ECBC0] shadow-[0_0_12px_rgba(94,203,192,0.6)]'
-                      : 'ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
+                    pLight === 'green'
+                      ? 'ring-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.65)]'
+                      : pLight === 'yellow'
+                        ? 'ring-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.5)]'
+                        : 'ring-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.5)]'
                   }`}
                   onError={(e) => {
                     (e.target as HTMLElement).style.display = 'none';
@@ -557,12 +652,16 @@ const VisualSeatRadarCard: React.FC<{
               <span
                 className={`mt-0.5 rounded-full px-1.5 py-0.2 font-mono-num text-[9px] font-extrabold whitespace-nowrap sm:text-[10px] ${
                   pin.isActiveTarget
-                    ? pNear
-                      ? 'bg-[#5BAE84] text-white ring-1 ring-white'
-                      : 'bg-amber-400 text-[#212047] ring-1 ring-white'
-                    : pNear
-                      ? 'bg-[#212047]/95 text-[#7ADAD0] ring-1 ring-[#5ECBC0]'
-                      : 'bg-[#212047]/90 text-amber-300 ring-1 ring-amber-400/60'
+                    ? pLight === 'green'
+                      ? 'bg-emerald-600 text-white ring-1 ring-white'
+                      : pLight === 'yellow'
+                        ? 'bg-amber-400 text-[#11152A] ring-1 ring-white'
+                        : 'bg-rose-600 text-white ring-1 ring-white'
+                    : pLight === 'green'
+                      ? 'bg-[#18283A]/95 text-emerald-300 ring-1 ring-emerald-400/70'
+                      : pLight === 'yellow'
+                        ? 'bg-[#282218]/95 text-amber-300 ring-1 ring-amber-400/70'
+                        : 'bg-[#2B1622]/95 text-rose-300 ring-1 ring-rose-500/70'
                 }`}
               >
                 {isFallbackFrontRadar ? pin.item.targetGirlName : `${pin.order}推 ${pin.item.targetGirlName}`} · {distLabel}
@@ -582,40 +681,71 @@ const VisualSeatRadarCard: React.FC<{
         </div>
       </div>
 
-      {/* 4. 底部單行精簡圖例 + 正前直視頭像 */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-bold text-white/60">正前：</span>
-          {frontGirlInit && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-0.5 pr-2 pl-0.5 text-[10px] font-bold text-[#7ADAD0]">
-              <img
-                src={`./images/avatars/${frontGirlInit.id}.jpg`}
-                alt=""
-                className="h-4 w-4 rounded-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-              <span>0–10分 {frontGirlInit.name}</span>
-            </span>
-          )}
-          {frontGirlAfter10 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-0.5 pr-2 pl-0.5 text-[10px] font-bold text-[#FBBF24]">
-              <img
-                src={`./images/avatars/${frontGirlAfter10.id}.jpg`}
-                alt=""
-                className="h-4 w-4 rounded-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-              <span>破10分 {frontGirlAfter10.name}</span>
-            </span>
-          )}
+      {/* 4. 底部三種器材即時紅綠燈安全區對照 + 正前直視頭像 */}
+      <div className="mt-2 flex flex-col gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-white/60">正前：</span>
+            {frontGirlInit && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-0.5 pr-2 pl-0.5 text-[10px] font-bold text-[#7ADAD0]">
+                <img
+                  src={`./images/avatars/${frontGirlInit.id}.jpg`}
+                  alt=""
+                  className="h-4 w-4 rounded-full object-cover"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+                <span>0–10分 {frontGirlInit.name}</span>
+              </span>
+            )}
+            {frontGirlAfter10 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-0.5 pr-2 pl-0.5 text-[10px] font-bold text-[#FBBF24]">
+                <img
+                  src={`./images/avatars/${frontGirlAfter10.id}.jpg`}
+                  alt=""
+                  className="h-4 w-4 rounded-full object-cover"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+                <span>破10分 {frontGirlAfter10.name}</span>
+              </span>
+            )}
+          </div>
+          <span className="font-mono-num text-[10px] font-bold text-white/75">
+            {activeRadar.targetGirlName}（{activePhase.seatsToCoreCenter} 席）：
+            {activeTrafficLight === 'green'
+              ? '綠燈安全區'
+              : activeTrafficLight === 'yellow'
+                ? '黃燈極限區'
+                : '紅燈警戒區'}
+          </span>
         </div>
-        <span className="font-mono-num text-[10px] text-white/55">
-          青綠光錐：±8 席黃金視角 · 區間 1.2 席樓梯
-        </span>
+
+        {/* 三器材同步亮燈對照列 */}
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1 font-mono-num text-[10px]">
+          <span className="font-bold text-white/55">各器材判定：</span>
+          {(['phone_flagship', 'dslr_24_70', 'dslr_70_200'] as CameraGearId[]).map((gId) => {
+            const prof = CAMERA_GEAR_PROFILES[gId];
+            const light = evaluateGearTrafficLight(activePhase.seatsToCoreCenter, gId);
+            const statusText = light === 'green' ? '安全' : light === 'yellow' ? '極限' : '警戒';
+            return (
+              <button
+                key={`cmp-${gId}`}
+                type="button"
+                onClick={() => setSelectedGear(gId)}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                  selectedGear === gId ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${trafficDotClass(light)}`} />
+                <span>{prof.shortLabel}</span>
+                <span className="opacity-75">({statusText})</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
